@@ -341,6 +341,26 @@ A leaked token lets someone read and overwrite the encrypted blobs, never
 decrypt them — but replace it anyway, and if the vault might have been
 copied, change the master password too.
 
+## Server admins
+
+The app's **Server admin** window (Settings → Sync → **Server admin…**)
+shows the server's status, its accounts and its log, and sets the sign-up
+code. Only an account on the server's admin list can open it, and only this
+command changes the list, as root on the server — nobody can make themselves
+an admin over the network. Admin is off until an account is added.
+
+```bash
+sudo python3 /opt/secretspace/server/secretspace_setup.py admin add NAME     # make an account an admin
+sudo python3 /opt/secretspace/server/secretspace_setup.py admin remove NAME  # take it off the list
+sudo python3 /opt/secretspace/server/secretspace_setup.py admin list         # who is on it
+```
+
+`NAME` is the username of an account on this server, exactly as it was
+created: names are case-sensitive, and a name that is not an account is
+refused. The list is `/var/lib/secretspace/store/_v2/admins.json`. The
+server reads it on every request, so nothing needs a restart. The window
+needs the app Windows 4.14 / Linux 2.12 or newer.
+
 ## Updating
 
 **Installed with apt:** `sudo apt update && sudo apt upgrade` — the package
@@ -521,6 +541,7 @@ simply puts it back.
 | `/etc/secretspace/sync.env` | the address and port (`SECRETSPACE_HOST`, `SECRETSPACE_PORT`) |
 | `/etc/secretspace/token` | the shared token (`600`, owned by `secretspace`) |
 | `/var/lib/secretspace/store/` | the encrypted vaults and their history |
+| `/var/lib/secretspace/store/_v2/admins.json` | the server admins (`secretspace_setup.py admin`) |
 | `~/SecretSpace-Server-Linux/` | your git checkout — only the source |
 
 ## LAN or VPN
@@ -908,6 +929,9 @@ Windows and Linux apps, side by side with them:
   can say that an app is too old. A vault can say which version it needs: an
   older app that knows the check opens it **read-only** instead of damaging
   it. Nothing asks for that yet. Older servers and apps work as before.
+- **The Server admin window** needs Windows 4.14 / Linux 2.12 and server
+  2.5.0 (Linux) / 2.4.0 (Windows). Older servers keep working with every
+  app; the window then says the server is too old.
 - **HTTPS with one command** needs server 2.2.1, and apps 4.0.1 / 2.0.1 to
   keep their sync state when the address changes.
 <!-- compatibility:end -->
