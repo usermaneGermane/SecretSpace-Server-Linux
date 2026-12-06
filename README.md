@@ -976,6 +976,15 @@ Android and iPhone) become 5.0.0 together.
   classic copies, publishes its keys, adds the missing signatures and
   upgrades the vaults it owns.
 
+**The HTTPS connection itself** uses the hybrid post-quantum key exchange
+X25519MLKEM768 whenever the server's OpenSSL is 3.5 or newer and the app
+offers it. That covers Ubuntu 26.04, the Windows server (which bundles OpenSSL
+3.5), the Windows app and iOS 26. The server does not have to be set up for
+this. With an older OpenSSL on either end (Ubuntu 22.04 / 24.04 apps, some
+Android phones) the exchange is classic. The vault data is post-quantum
+protected either way, because it is encrypted on the device before it
+travels.
+
 <!-- compatibility:start (the same text in all five repositories; tests/test_compatibility.py checks it) -->
 ## Compatibility
 
