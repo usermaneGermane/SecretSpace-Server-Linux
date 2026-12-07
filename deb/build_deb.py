@@ -17,6 +17,8 @@ so the package can take over a server set up that way:
     /opt/secretspace/server/secretspace_setup.py    its setup
     /usr/sbin/secretspace-setup                     runs the setup
     /usr/lib/systemd/system/secretspace-sync.service
+    /usr/lib/systemd/system/secretspace-admin-helper.service
+                                                    the admin page's helper
     /usr/share/doc/secretspace-server/copyright
 
 What it does NOT hold, and never removes: the settings and the token
@@ -42,6 +44,9 @@ PROGRAM_DIR = "/opt/secretspace/server"
 CONFIG_DIR = "/etc/secretspace"
 DATA_DIR = "/var/lib/secretspace"
 UNIT_PATH = f"/usr/lib/systemd/system/{SERVICE}.service"
+#: The admin web page's privileged helper (root, on a Unix socket).
+HELPER = "secretspace-admin-helper"
+HELPER_UNIT_PATH = f"/usr/lib/systemd/system/{HELPER}.service"
 #: Where an install by hand (and `migrate`) put the unit.
 LOCAL_UNIT = f"/etc/systemd/system/{SERVICE}.service"
 PROGRAM_FILES = ("secretspace_server.py", "secretspace_setup.py",
@@ -124,6 +129,11 @@ fi
 
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
+    # The admin page's helper runs whether or not the server is set up yet.
+    # An upgrade restarts it with the new version; an update the admin page
+    # started runs in a unit of its own, so this does not end it.
+    systemctl enable {HELPER} >/dev/null 2>&1 || true
+    systemctl restart {HELPER} || echo "Could not start {HELPER}."
 fi
 
 if [ -f {CONFIG_DIR}/sync.env ]; then
@@ -146,6 +156,8 @@ SecretSpace Server is installed. Set it up and start it:
     sudo systemctl enable --now {SERVICE}
 
 Then turn HTTPS on with: sudo secretspace-setup tls
+and set a password for the admin web page (https://<this server>/admin):
+    sudo secretspace-setup admin password NAME
 EOF
 fi
 """
@@ -154,6 +166,7 @@ PRERM = f"""#!/bin/sh
 set -e
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     systemctl disable --now {SERVICE} >/dev/null 2>&1 || true
+    systemctl disable --now {HELPER} >/dev/null 2>&1 || true
 fi
 # Left by running the setup with plain python3 instead of secretspace-setup.
 rm -rf {PROGRAM_DIR}/__pycache__
@@ -216,7 +229,9 @@ def control(version, installed_size_kb):
         " people. It stores them encrypted and never has a key to open them.\n"
         " One Python file, standard library only, run by systemd as its own\n"
         " user; `secretspace-setup` sets the address, port, token, firewall\n"
-        " rule and HTTPS.\n"
+        " rule and HTTPS. An admin web page on the server (port 443) manages\n"
+        " accounts, vaults, sign-up and backups; a small root helper does the\n"
+        " few actions that need root.\n"
     )
 
 
@@ -227,8 +242,8 @@ def write(path, text, mode=0o644):
     os.chmod(path, mode)
 
 
-def unit_file(server_dir=SERVER_DIR):
-    with open(os.path.join(server_dir, f"{SERVICE}.service"),
+def unit_file(server_dir=SERVER_DIR, name=SERVICE):
+    with open(os.path.join(server_dir, f"{name}.service"),
               encoding="utf-8") as f:
         return f.read().replace("\r\n", "\n")
 
@@ -244,6 +259,8 @@ def stage(tree, version, server_dir=SERVER_DIR):
     write(os.path.join(tree, "usr", "sbin", "secretspace-setup"),
           SETUP_COMMAND, 0o755)
     write(os.path.join(tree, UNIT_PATH.lstrip("/")), unit_file(server_dir))
+    write(os.path.join(tree, HELPER_UNIT_PATH.lstrip("/")),
+          unit_file(server_dir, HELPER))
     write(os.path.join(tree, "usr", "share", "doc", PACKAGE, "copyright"),
           COPYRIGHT)
 
