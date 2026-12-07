@@ -117,6 +117,9 @@ jobs:
           ask() { sudo -u secretspace python3 -c 'import sys; sys.path.insert(0, "/opt/secretspace/server"); import json, secretspace_server as s; print(json.dumps(s.SocketHelper().call(json.loads(sys.argv[1]))))' "$1"; }
           ask '{"action": "firewall-allow", "args": ["10.99.0.0/16"]}' | grep -q '"ok": true'
           grep -q "ALLOW_FROM=10.99.0.0/16" /etc/secretspace/sync.env
+          ask '{"action": "firewall-remove", "args": ["10.99.0.0/16"]}' | grep -q '"ok": true'
+          # Taken out again, sync.env is byte for byte what it was.
+          sudo sha256sum -c /root/before.sha
           ask '{"action": "reboot", "args": []}' | grep -q '"ok": false'
           # Nobody else may.
           if sudo -u nobody python3 -c 'import socket; s = socket.socket(socket.AF_UNIX); s.connect("/run/secretspace-admin/helper.sock")'; then
