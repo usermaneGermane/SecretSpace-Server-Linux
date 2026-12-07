@@ -102,6 +102,29 @@ jobs:
           sudo secretspace-setup tls show
           test ! -e /opt/secretspace/server/__pycache__   # secretspace-setup runs python3 -B
 
+      - name: The admin web page on 443, and its root helper on its socket
+        run: |
+          set -eu
+          systemctl is-active secretspace-admin-helper
+          test "$(sudo stat -c '%U:%G %a' /run/secretspace-admin/helper.sock)" = "root:secretspace 660"
+          echo 'a long admin password' | sudo secretspace-setup admin password ci --password-stdin
+          sudo test "$(sudo stat -c %U /var/lib/secretspace/store/_v2/admin_web.json)" = secretspace
+          for i in $(seq 30); do curl -fsS --cacert /etc/secretspace/server.crt -o /dev/null https://127.0.0.1/admin/login && break; sleep 1; done
+          curl -fsS --cacert /etc/secretspace/server.crt https://127.0.0.1/admin/login | grep -q 'name="password"'
+          curl -sS --cacert /etc/secretspace/server.crt https://127.0.0.1:8787/v2/admin/status | grep -q "moved to the web page"
+          # The server's account may ask the helper; it takes an allowed
+          # action and refuses anything else.
+          ask() { sudo -u secretspace python3 -c 'import sys; sys.path.insert(0, "/opt/secretspace/server"); import json, secretspace_server as s; print(json.dumps(s.SocketHelper().call(json.loads(sys.argv[1]))))' "$1"; }
+          ask '{"action": "firewall-allow", "args": ["10.99.0.0/16"]}' | grep -q '"ok": true'
+          grep -q "ALLOW_FROM=10.99.0.0/16" /etc/secretspace/sync.env
+          ask '{"action": "firewall-remove", "args": ["10.99.0.0/16"]}' | grep -q '"ok": true'
+          # Taken out again, sync.env is byte for byte what it was.
+          sudo sha256sum -c /root/before.sha
+          ask '{"action": "reboot", "args": []}' | grep -q '"ok": false'
+          # Nobody else may.
+          if sudo -u nobody python3 -c 'import socket; s = socket.socket(socket.AF_UNIX); s.connect("/run/secretspace-admin/helper.sock")'; then
+            echo "nobody reached the helper"; exit 1; fi
+
       - name: An upgrade restarts it and keeps everything
         run: |
           set -eu

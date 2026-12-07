@@ -246,10 +246,14 @@ DHCP reservation stops being a nicety and becomes a requirement.
 
 ```bash
 sudo cp ~/SecretSpace-Server-Linux/server/secretspace-sync.service /etc/systemd/system/
+sudo cp ~/SecretSpace-Server-Linux/server/secretspace-admin-helper.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now secretspace-sync
+sudo systemctl enable --now secretspace-sync secretspace-admin-helper
 systemctl status secretspace-sync
 ```
+
+(`secretspace-admin-helper` does what the admin web page needs root for; see
+[Server admin web page](#server-admin-web-page-510).)
 
 You want `active (running)`. Run the `curl.exe` check from step 3 again; at
 some point, reboot and check it comes back by itself.
@@ -341,25 +345,98 @@ A leaked token lets someone read and overwrite the encrypted blobs, never
 decrypt them — but replace it anyway, and if the vault might have been
 copied, change the master password too.
 
-## Server admins
+## Server admin web page (5.1.0)
 
-The app's **Server admin** window (Settings → Sync → **Server admin…**)
-shows the server's status, its accounts and its log, and sets the sign-up
-code. Only an account on the server's admin list can open it, and only this
-command changes the list, as root on the server — nobody can make themselves
-an admin over the network. Admin is off until an account is added.
+From 5.1.0 the server is managed in a browser, on a web page the server
+itself serves: `https://<server>/admin`. It replaces the *Server admin*
+window of the 5.0 apps (which now only says where the page is). The command
+line stays: everything below can also be done with `secretspace-setup`.
+
+**Set a password, then open the page.** Web admins are not SecretSpace
+accounts: each has a name and a password, kept on the server as a scrypt
+hash in `/var/lib/secretspace/store/_v2/admin_web.json`.
 
 ```bash
-sudo python3 /opt/secretspace/server/secretspace_setup.py admin add NAME     # make an account an admin
-sudo python3 /opt/secretspace/server/secretspace_setup.py admin remove NAME  # take it off the list
-sudo python3 /opt/secretspace/server/secretspace_setup.py admin list         # who is on it
+sudo secretspace-setup admin password NAME     # add a web admin, or change its password (asked twice)
+sudo secretspace-setup admin remove NAME       # take one away
+sudo secretspace-setup admin list              # who they are
 ```
 
-`NAME` is the username of an account on this server, exactly as it was
-created: names are case-sensitive, and a name that is not an account is
-refused. The list is `/var/lib/secretspace/store/_v2/admins.json`. The
-server reads it on every request, so nothing needs a restart. The window
-needs the app Windows 4.14 / Linux 2.12 or newer.
+(From a checkout: `sudo python3 /opt/secretspace/server/secretspace_setup.py
+admin password NAME`. For a script, `--password-stdin` reads the password
+from one line of standard input.) Then open `https://<server>/admin` on a
+PC on the same network and log in. The browser warns about the certificate
+the first time, as it is the server's own: check that its SHA-256 is the one
+`sudo secretspace-setup tls show` prints, then accept it.
+
+**What it does:**
+
+| Page | Shows | Does |
+|---|---|---|
+| Status | version, uptime, platform, disk, store size, accounts and vaults, the HTTPS certificate (expiry, SHA-256), the ports, the oldest apps served, whether an update is out (only when you ask) | check for an update, update, restart |
+| Accounts | name, created, last login, vaults, size, disabled, post-quantum keys | disable, enable, delete (refused while it is the only owner of a vault others are in) |
+| Vaults | id, owners, members and roles, key generation, all post-quantum or not, size, last change — not the name, which is encrypted on the devices | take a member out, delete a vault (kept in `_v2/deleted`) |
+| Sign-up | open or closed, the code | a new code, close sign-up, show the token |
+| Web admins | names, last login | add, change a password, remove (not yourself) |
+| Log | logins, failed logins, every admin action, recent requests | filter, download as CSV |
+| Network & HTTPS | the sync port, the page's port, extra firewall addresses, the certificate | change a port, let an address in or out, make a new certificate (every device then needs the new certificate file) |
+| Backups | the backups in `/var/lib/secretspace/backups` | make one now (the store, readable by the service account only), delete old ones |
+
+Taking a member out of a vault does not change the vault's key — the server
+cannot — so an owner should give the vault a new key from a device after it.
+
+**Its port and who may open it.** The page listens on **443** (sync stays on
+its own port, so no device changes), with the same certificate as the sync
+port, and only while HTTPS is on. It answers only **this machine and the
+private ranges** (10/8, 172.16/12, 192.168/16, fc00::/7, fe80::/10); anyone
+else gets 403 before any login page.
+
+```bash
+sudo secretspace-setup admin port 443                       # or another; 0 turns the page off
+sudo secretspace-setup admin networks 192.168.1.0/24        # narrow it (or widen: default,100.64.0.0/10)
+sudo secretspace-setup admin networks default               # back to the private ranges
+```
+
+Both go into `/etc/secretspace/sync.env` (`SECRETSPACE_ADMIN_PORT`,
+`SECRETSPACE_ADMIN_NETWORKS`) and restart the server. If ufw is on, let your
+network in to the page's port too; `admin port` prints the rule.
+
+**Security:**
+
+- Plain HTML and a little JavaScript from the server itself; no external
+  scripts, styles or fonts. `Content-Security-Policy: default-src 'self';
+  frame-ancestors 'none'` (and `form-action 'self'`), and `Cache-Control:
+  no-store` on every page.
+- A login is a `__Host-ssadmin` cookie (`HttpOnly; Secure; SameSite=Strict`),
+  kept in memory: it ends after 30 minutes without a click, after 8 hours in
+  all, and when the server restarts. It works only from the address that
+  logged in.
+- Every form carries a per-login token, and every POST must come from the
+  page itself (its `Origin`).
+- 5 failed logins in 15 minutes, per address and per name, pause logging in:
+  30 seconds, doubling with each further failure. Failed logins are logged.
+- Every change is in the log, with the admin's name and address.
+- What needs root — a port, the firewall, a new certificate, an update, a
+  restart — asks for your password again first.
+
+**The helper.** The server itself never runs as root. What needs root goes
+to `secretspace-admin-helper`, a small service of its own that runs as root
+and listens on `/run/secretspace-admin/helper.sock` (root:secretspace,
+0660), so only the server's account can ask it. It takes **only** these
+actions, checks every argument, and runs them as the setup's own commands —
+never a shell:
+
+| Action | What it does |
+|---|---|
+| `set-port sync N` / `set-port admin N` | the sync port (1024–65535) or the page's (0 = off), then a restart |
+| `firewall-allow CIDR` / `firewall-remove CIDR` | an extra address or network in the firewall (never everyone) |
+| `tls-new [HOST]` | a new certificate, also for HOST if given, then a restart |
+| `update` | `apt-get install --only-upgrade secretspace-server` |
+| `restart` | restart `secretspace-sync` |
+
+The package installs and starts the helper. The service's unit gains
+`AmbientCapabilities=CAP_NET_BIND_SERVICE`, so the server's own account can
+listen on 443, and nothing more.
 
 ## Updating
 
@@ -379,7 +456,9 @@ sudo systemctl restart secretspace-sync
 Vaults in `/var/lib/secretspace/store`, the token in `/etc/secretspace/token` and
 the settings in `/etc/secretspace/sync.env` are untouched by an update. If
 `secretspace-sync.service` itself changed, copy it to `/etc/systemd/system/`
-and run `sudo systemctl daemon-reload` before the restart.
+and run `sudo systemctl daemon-reload` before the restart. From 5.1.0 also
+copy `secretspace-admin-helper.service` there and `sudo systemctl enable
+--now secretspace-admin-helper` (once), and restart it after each update.
 
 **Update the server before the apps.** SecretSpace 4 does not sync with a
 server older than 2.1.0, and a master password should not be changed
@@ -541,7 +620,10 @@ simply puts it back.
 | `/etc/secretspace/sync.env` | the address and port (`SECRETSPACE_HOST`, `SECRETSPACE_PORT`) |
 | `/etc/secretspace/token` | the shared token (`600`, owned by `secretspace`) |
 | `/var/lib/secretspace/store/` | the encrypted vaults and their history |
-| `/var/lib/secretspace/store/_v2/admins.json` | the server admins (`secretspace_setup.py admin`) |
+| `/var/lib/secretspace/store/_v2/admin_web.json` | the admin web page's admins: scrypt hashes (`secretspace-setup admin`) |
+| `/var/lib/secretspace/backups/` | backups made on the admin web page |
+| `/etc/systemd/system/secretspace-admin-helper.service` | the admin page's root helper (installed by hand; apt: `/usr/lib/systemd/system/`) |
+| `/run/secretspace-admin/helper.sock` | the helper's socket (root:secretspace, 0660) |
 | `~/SecretSpace-Server-Linux/` | your git checkout — only the source |
 
 ## LAN or VPN
@@ -847,7 +929,9 @@ revision it did not expect and re-merges, which is the safe outcome.
 This server is not a backup. It holds one copy of a file your PCs also hold,
 and it will happily store a vault you damaged. Keep `/var/lib/secretspace/store`
 in whatever backs up the rest of the machine — the contents are encrypted, so
-a backup of it is no more sensitive than the vault itself.
+a backup of it is no more sensitive than the vault itself. The admin web
+page's **Backups** makes a copy of the store on demand, in
+`/var/lib/secretspace/backups` on the same disk: copy those elsewhere too.
 
 ## What it does not do
 
@@ -985,6 +1069,16 @@ Android phones) the exchange is classic. The vault data is post-quantum
 protected either way, because it is encrypted on the device before it
 travels.
 
+### The admin API is gone (5.1.0)
+
+`/v2/admin/...` — the API of the 5.0 apps' *Server admin* window — answers
+**410** with `Server admin moved to the web page: https://<server>/admin`,
+logged in or not. `/health` keeps `"admin"` among its features so that
+those apps still ask and show that answer, and adds `"admin-web"`. The
+account-based admin list (`_v2/admins.json`) is no longer read; web admins
+are in `_v2/admin_web.json` (see
+[Server admin web page](#server-admin-web-page-510)).
+
 <!-- compatibility:start (the same text in all five repositories; tests/test_compatibility.py checks it) -->
 ## Compatibility
 
@@ -1037,9 +1131,12 @@ accounts as the Windows and Linux apps, side by side with them:
   can say that an app is too old. A vault can say which version it needs: an
   older app that knows the check opens it **read-only** instead of damaging
   it. Nothing asks for that yet. Older servers and apps work as before.
-- **The Server admin window** needs Windows 4.14 / Linux 2.12 and server
-  2.5.0 (Linux) / 2.4.0 (Windows). Older servers keep working with every
-  app; the window then says the server is too old.
+- **Server admin is a web page on the server from 5.1.0:**
+  https://<server>/admin, on port 443 and from the local network only,
+  with web admins set by `secretspace-setup admin password NAME`. The app
+  window (Windows 4.14 - 5.0, Linux 2.12 - 5.0) is gone; on a 5.1 server it
+  says where the page is. The 5.1 apps only link to the page. Server 5.1
+  serves every 5.0 app; Android and iPhone stay 5.0.
 - **HTTPS with one command** needs server 2.2.1, and apps 4.0.1 / 2.0.1 to
   keep their sync state when the address changes.
 - **SecretSpace 5.0 is post-quantum only.** Server 5.0.0 refuses apps older

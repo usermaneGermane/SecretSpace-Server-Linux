@@ -38,6 +38,7 @@ def test_the_files_are_where_an_install_by_hand_has_them(tree):
         "opt/secretspace/server/secretspace_server.py",
         "opt/secretspace/server/secretspace_setup.py",
         "opt/secretspace/server/version.py",
+        "usr/lib/systemd/system/secretspace-admin-helper.service",
         "usr/lib/systemd/system/secretspace-sync.service",
         "usr/sbin/secretspace-setup",
         "usr/share/doc/secretspace-server/copyright",
@@ -132,3 +133,36 @@ def test_systemctl_only_where_systemd_runs(tree):
         text = read(tree, f"DEBIAN/{name}")
         if "systemctl" in text:
             assert "[ -d /run/systemd/system ]" in text, name
+
+
+# --- the admin web page (5.1.0) ---------------------------------------------------
+
+def test_the_server_may_bind_443_and_reach_the_helper_and_nothing_more(tree):
+    unit = read(tree, build_deb.UNIT_PATH)
+    assert "AmbientCapabilities=CAP_NET_BIND_SERVICE\n" in unit
+    assert "CapabilityBoundingSet" not in unit
+    assert "User=secretspace\n" in unit and "NoNewPrivileges=yes\n" in unit
+    assert "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n" in unit
+    assert "--settings /etc/secretspace/sync.env" in unit
+
+
+def test_the_helper_unit_runs_the_installed_setup_as_root(tree):
+    unit = read(tree, build_deb.HELPER_UNIT_PATH)
+    assert "User=root\n" in unit
+    assert (f"/usr/bin/python3 -B {build_deb.PROGRAM_DIR}/secretspace_setup.py"
+            in unit) and "admin-helper" in unit
+    assert "RuntimeDirectory=secretspace-admin\n" in unit
+    assert "WantedBy=multi-user.target" in unit
+    assert "\r" not in unit
+    # The socket the server asks it on is in that runtime folder.
+    import secretspace_server
+    assert secretspace_server.HELPER_SOCKET.startswith("/run/secretspace-admin/")
+
+
+def test_postinst_enables_the_helper_and_prerm_stops_it(tree):
+    text = read(tree, "DEBIAN/postinst")
+    assert f"systemctl enable {build_deb.HELPER}" in text
+    assert f"systemctl restart {build_deb.HELPER}" in text
+    assert "secretspace-setup admin password NAME" in text
+    assert f"systemctl disable --now {build_deb.HELPER}" in read(tree, "DEBIAN/prerm")
+
