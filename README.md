@@ -139,6 +139,7 @@ it — touches the live server until you choose to update it.
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin secretspace
 sudo mkdir -p /opt/secretspace/server /var/lib/secretspace/store /etc/secretspace
 sudo cp ~/SecretSpace-Server-Linux/server/{secretspace_server,secretspace_setup,version}.py /opt/secretspace/server/
+sudo cp -r ~/SecretSpace-Server-Linux/server/admin_assets /opt/secretspace/server/
 sudo chown -R secretspace:secretspace /var/lib/secretspace
 
 sudo python3 /opt/secretspace/server/secretspace_setup.py
@@ -385,6 +386,16 @@ the first time, as it is the server's own: check that its SHA-256 is the one
 Taking a member out of a vault does not change the vault's key — the server
 cannot — so an owner should give the vault a new key from a device after it.
 
+**How it looks (5.1.2).** Like the SecretSpace apps in their dark look: the
+same near-black window and cards, the same green for the one main button of
+a page and for the page you are on, red for what deletes or refuses, and the
+apps' typeface, Manrope. Every colour is one of the apps' own (`theme.py`)
+and every text colour meets WCAG AA (4.5:1) on what it is drawn on, which a
+test checks. The font ships with the server, in
+`/opt/secretspace/server/admin_assets/`, with its licence (SIL Open Font
+License, `Manrope-OFL.txt`); the page serves only those files, at
+`/admin/fonts/`. Without them it falls back to the system's own sans-serif.
+
 **Its port and who may open it.** The page listens on **443** (sync stays on
 its own port, so no device changes), with the same certificate as the sync
 port, and only while HTTPS is on. It answers only **this machine and the
@@ -404,9 +415,9 @@ network in to the page's port too; `admin port` prints the rule.
 **Security:**
 
 - Plain HTML and a little JavaScript from the server itself; no external
-  scripts, styles or fonts. `Content-Security-Policy: default-src 'self';
-  frame-ancestors 'none'` (and `form-action 'self'`), and `Cache-Control:
-  no-store` on every page.
+  scripts, styles or fonts (its font comes from the server too).
+  `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`
+  (and `form-action 'self'`), and `Cache-Control: no-store` on every page.
 - A login is a `__Host-ssadmin` cookie (`HttpOnly; Secure; SameSite=Strict`),
   kept in memory: it ends after 30 minutes without a click, after 8 hours in
   all, and when the server restarts. It works only from the address that
@@ -450,6 +461,7 @@ vaults are not part of the package and are never touched.
 ```bash
 cd ~/SecretSpace-Server-Linux && git pull
 sudo cp server/{secretspace_server,secretspace_setup,version}.py /opt/secretspace/server/
+sudo cp -r server/admin_assets /opt/secretspace/server/
 sudo systemctl restart secretspace-sync
 ```
 
@@ -459,6 +471,7 @@ the settings in `/etc/secretspace/sync.env` are untouched by an update. If
 and run `sudo systemctl daemon-reload` before the restart. From 5.1.0 also
 copy `secretspace-admin-helper.service` there and `sudo systemctl enable
 --now secretspace-admin-helper` (once), and restart it after each update.
+From 5.1.2 the `admin_assets` folder (the admin page's font) is copied too.
 
 **Update the server before the apps.** SecretSpace 4 does not sync with a
 server older than 2.1.0, and a master password should not be changed

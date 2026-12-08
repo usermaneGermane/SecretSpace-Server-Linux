@@ -15,6 +15,8 @@ so the package can take over a server set up that way:
 
     /opt/secretspace/server/secretspace_server.py   the server
     /opt/secretspace/server/secretspace_setup.py    its setup
+    /opt/secretspace/server/admin_assets/           the admin page's font
+                                                    (Manrope, SIL OFL 1.1)
     /usr/sbin/secretspace-setup                     runs the setup
     /usr/lib/systemd/system/secretspace-sync.service
     /usr/lib/systemd/system/secretspace-admin-helper.service
@@ -51,6 +53,10 @@ HELPER_UNIT_PATH = f"/usr/lib/systemd/system/{HELPER}.service"
 LOCAL_UNIT = f"/etc/systemd/system/{SERVICE}.service"
 PROGRAM_FILES = ("secretspace_server.py", "secretspace_setup.py",
                  "version.py")
+#: The admin page's font and its licence, copied byte for byte into
+#: PROGRAM_DIR/admin_assets (the server serves them from beside itself).
+ASSET_DIR = "admin_assets"
+ASSET_FILES = ("Manrope-Regular.ttf", "Manrope-Bold.ttf", "Manrope-OFL.txt")
 MAINTAINER = "usermaneGermane <scoop-shabby-wad@duck.com>"
 HOMEPAGE = "https://github.com/usermaneGermane/SecretSpace-Server-Linux"
 REPO_URL = HOMEPAGE
@@ -195,6 +201,12 @@ License: GPL-3.0-only
  SecretSpace Server is free software under the GNU General Public License,
  version 3 only. On Debian systems its text is in
  /usr/share/common-licenses/GPL-3.
+
+Files: {PROGRAM_DIR.lstrip("/")}/admin_assets/Manrope-*
+Copyright: 2018 The Manrope Project Authors
+License: OFL-1.1
+ The admin web page's typeface, under the SIL Open Font License 1.1. Its
+ full text is {PROGRAM_DIR}/admin_assets/Manrope-OFL.txt.
 """
 
 
@@ -256,6 +268,11 @@ def stage(tree, version, server_dir=SERVER_DIR):
         with open(os.path.join(server_dir, name), encoding="utf-8") as f:
             write(os.path.join(program, name), f.read().replace("\r\n", "\n"),
                   0o755 if name == "secretspace_setup.py" else 0o644)
+    os.makedirs(os.path.join(program, ASSET_DIR))
+    for name in ASSET_FILES:
+        target = os.path.join(program, ASSET_DIR, name)
+        shutil.copyfile(os.path.join(server_dir, ASSET_DIR, name), target)
+        os.chmod(target, 0o644)
     write(os.path.join(tree, "usr", "sbin", "secretspace-setup"),
           SETUP_COMMAND, 0o755)
     write(os.path.join(tree, UNIT_PATH.lstrip("/")), unit_file(server_dir))
