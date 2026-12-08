@@ -35,6 +35,9 @@ def test_the_files_are_where_an_install_by_hand_has_them(tree):
     assert files == [
         "DEBIAN/control", "DEBIAN/postinst", "DEBIAN/postrm", "DEBIAN/preinst",
         "DEBIAN/prerm",
+        "opt/secretspace/server/admin_assets/Manrope-Bold.ttf",
+        "opt/secretspace/server/admin_assets/Manrope-OFL.txt",
+        "opt/secretspace/server/admin_assets/Manrope-Regular.ttf",
         "opt/secretspace/server/secretspace_server.py",
         "opt/secretspace/server/secretspace_setup.py",
         "opt/secretspace/server/version.py",
@@ -55,6 +58,21 @@ def test_the_program_is_the_repositorys_byte_for_byte(tree):
     for name in build_deb.PROGRAM_FILES:
         with open(os.path.join(ROOT, "server", name), encoding="utf-8", newline="") as f:
             assert read(tree, f"{build_deb.PROGRAM_DIR}/{name}") == f.read()
+
+
+def test_the_admin_pages_font_is_the_repositorys_byte_for_byte(tree):
+    # The server finds it beside itself: PROGRAM_DIR/admin_assets.
+    import secretspace_server
+    served = {name for name, _ in secretspace_server.ADMIN_ASSETS.values()}
+    assert served == set(build_deb.ASSET_FILES)
+    assert build_deb.ASSET_DIR == secretspace_server.ADMIN_ASSET_DIR
+    for name in build_deb.ASSET_FILES:
+        with open(os.path.join(ROOT, "server", "admin_assets", name), "rb") as f:
+            source = f.read()
+        with open(os.path.join(tree, build_deb.PROGRAM_DIR.lstrip("/"),
+                               "admin_assets", name), "rb") as f:
+            assert f.read() == source
+    assert "License: OFL-1.1" in read(tree, "/usr/share/doc/secretspace-server/copyright")
 
 
 def test_the_unit_is_the_one_migrate_writes(tree):
