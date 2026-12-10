@@ -380,7 +380,7 @@ the first time, as it is the server's own: check that its SHA-256 is the one
 | Sign-up | open or closed, the code | a new code, copy the code, close (or open) sign-up, show the token |
 | Web admins | names, last login | add, change a password, remove (not yourself) |
 | Log | logins, failed logins, every admin action, recent requests | show everything, logins, failed or admin actions; search by name, address or action; download as CSV |
-| Network & HTTPS | the sync port, the page's port, extra firewall addresses, the certificate | change a port, let an address in or out, make a new certificate (every device then needs the new certificate file) |
+| Network & HTTPS | the sync port, the page's port, who may open the page (admin networks), extra firewall addresses, the certificate | change a port, change the allowed networks (5.1.6), let an address in or out, make a new certificate (every device then needs the new certificate file) |
 | Backups | the backups in `/var/lib/secretspace/backups` | make one now (the store, readable by the service account only), delete old ones |
 
 Taking a member out of a vault does not change the vault's key — the server
@@ -436,8 +436,23 @@ sudo secretspace-setup admin networks default               # back to the privat
 ```
 
 Both go into `/etc/secretspace/sync.env` (`SECRETSPACE_ADMIN_PORT`,
-`SECRETSPACE_ADMIN_NETWORKS`) and restart the server. If ufw is on, let your
-network in to the page's port too; `admin port` prints the rule.
+`SECRETSPACE_ADMIN_NETWORKS`) and restart the server. From 5.1.6, if ufw is
+on, both also add `ufw allow from <network> to any port <admin port> proto
+tcp` for each admin network, the way the setup does for the sync port (and
+the first setup does it for 443): the rules made for the old port or
+networks go, ufw skips a rule it already has, the loopback ranges need none,
+and an everyone network (`0.0.0.0/0`, `::/0`) never gets one. A new port
+through the page's *Change the admin page port* does the same. If ufw is
+off or not installed, they only print the commands.
+
+**Allowed networks (5.1.6).** *Network & HTTPS → Allowed networks…* edits
+the same list on the page: up to 16 networks separated by commas, prefilled
+with the list in use. It asks for your password again and refuses a list
+that leaves out your own address ("You would lock yourself out"), a network
+that is not a CIDR, and everyone (`0.0.0.0/0`, `::/0`). The helper's
+`set-admin-networks` then runs `admin networks` as root, which writes
+`sync.env` and, with ufw on, the page's firewall rules, and restarts the server: log in again in a minute. The change is in the
+admin log (`admin_networks_set`).
 
 **Security:**
 
@@ -467,6 +482,7 @@ never a shell:
 | Action | What it does |
 |---|---|
 | `set-port sync N` / `set-port admin N` | the sync port (1024–65535) or the page's (0 = off), then a restart |
+| `set-admin-networks CIDRS` | who may open the page (5.1.6): one argument, up to 16 comma-separated IPv4/IPv6 networks such as `10.0.0.0/8,192.168.1.0/24`, only the characters `0-9 a-f A-F : . / ,`, never everyone (`/0`); runs `admin networks`, then a restart |
 | `firewall-allow CIDR` / `firewall-remove CIDR` | an extra address or network in the firewall (never everyone) |
 | `tls-new [HOST]` | a new certificate, also for HOST if given, then a restart |
 | `update` | `apt-get install --only-upgrade secretspace-server` |
@@ -1115,7 +1131,13 @@ travels.
 `/v2/admin/...` — the API of the 5.0 apps' *Server admin* window — answers
 **410** with `Server admin moved to the web page: https://<server>/admin`,
 logged in or not. `/health` keeps `"admin"` among its features so that
-those apps still ask and show that answer, and adds `"admin-web"`. The
+those apps still ask and show that answer, and adds `"admin-web"`.
+
+From 5.1.6 `/health` also says the page's port: `"admin_port": 443` (a
+number; `0` when the page is off or could not start). The apps build their
+*Open server admin page* link from it — `https://<server>/admin` for 443,
+`https://<server>:<port>/admin` for another port — and assume 443 when a
+server older than 5.1.6 leaves the field out. The
 account-based admin list (`_v2/admins.json`) is no longer read; web admins
 are in `_v2/admin_web.json` (see
 [Server admin web page](#server-admin-web-page-510)).
@@ -1177,7 +1199,7 @@ accounts as the Windows and Linux apps, side by side with them:
   with web admins set by `secretspace-setup admin password NAME`. The app
   window (Windows 4.14 - 5.0, Linux 2.12 - 5.0) is gone; on a 5.1 server it
   says where the page is. The 5.1 apps only link to the page. Server 5.1
-  serves every 5.0 app; Android and iPhone stay 5.0.
+  serves every 5.0 app; Android and iPhone are 5.1 from 5.1.1.
 - **HTTPS with one command** needs server 2.2.1, and apps 4.0.1 / 2.0.1 to
   keep their sync state when the address changes.
 - **SecretSpace 5.0 is post-quantum only.** Server 5.0.0 refuses apps older
