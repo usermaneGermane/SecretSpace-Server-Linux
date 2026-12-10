@@ -8,4 +8,4 @@ in SecretSpace-Server-Windows, which has its own version.py. From 5.0.0 on,
 all six SecretSpace apps share one version number.
 """
 
-__version__ = "5.1.5"
+__version__ = "5.1.6"

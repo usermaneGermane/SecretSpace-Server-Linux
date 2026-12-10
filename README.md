@@ -436,8 +436,14 @@ sudo secretspace-setup admin networks default               # back to the privat
 ```
 
 Both go into `/etc/secretspace/sync.env` (`SECRETSPACE_ADMIN_PORT`,
-`SECRETSPACE_ADMIN_NETWORKS`) and restart the server. If ufw is on, let your
-network in to the page's port too; `admin port` prints the rule.
+`SECRETSPACE_ADMIN_NETWORKS`) and restart the server. From 5.1.6, if ufw is
+on, both also add `ufw allow from <network> to any port <admin port> proto
+tcp` for each admin network, the way the setup does for the sync port (and
+the first setup does it for 443): the rules made for the old port or
+networks go, ufw skips a rule it already has, the loopback ranges need none,
+and an everyone network (`0.0.0.0/0`, `::/0`) never gets one. A new port
+through the page's *Change the admin page port* does the same. If ufw is
+off or not installed, they only print the commands.
 
 **Security:**
 
@@ -1115,7 +1121,13 @@ travels.
 `/v2/admin/...` — the API of the 5.0 apps' *Server admin* window — answers
 **410** with `Server admin moved to the web page: https://<server>/admin`,
 logged in or not. `/health` keeps `"admin"` among its features so that
-those apps still ask and show that answer, and adds `"admin-web"`. The
+those apps still ask and show that answer, and adds `"admin-web"`.
+
+From 5.1.6 `/health` also says the page's port: `"admin_port": 443` (a
+number; `0` when the page is off or could not start). The apps build their
+*Open server admin page* link from it — `https://<server>/admin` for 443,
+`https://<server>:<port>/admin` for another port — and assume 443 when a
+server older than 5.1.6 leaves the field out. The
 account-based admin list (`_v2/admins.json`) is no longer read; web admins
 are in `_v2/admin_web.json` (see
 [Server admin web page](#server-admin-web-page-510)).
