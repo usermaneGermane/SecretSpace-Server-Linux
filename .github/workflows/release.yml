@@ -1,0 +1,253 @@
+name: release
+
+# The whole release of the Linux server, after `git push origin vX.Y.Z` (or by hand:
+# gh workflow run release.yml -f tag=vX.Y.Z). Nothing is built here: the
+# released .deb is the `secretspace-server-deb` artifact of the tests run on
+# main for the tagged commit, so it is exactly the file that was tested. The
+# source archive beside it (README.md, "Install on Ubuntu by hand") is `git
+# archive` of that commit.
+#
+# The file names are fixed: the apt repository takes *.deb and SHA256SUMS.txt
+# of the Latest release, and the admin page's Update button installs from
+# that repository.
+#
+# Gated, in this order; a failed step stops the job:
+#   1. the tag is v + server/version.py, release-notes/X.Y.Z.md is there
+#   2. the tagged commit is on main and every required check on it passed
+#   3. the tested .deb, its control Version, the source, SHA256SUMS.txt
+#   4. a DRAFT release, its files uploaded, downloaded again and checked
+#   5. publish (Latest) - the last change to the release, so any failure
+#      before it leaves a draft and a published release is never changed
+#   6. the apt repository: dispatched with APT_DISPATCH_TOKEN if it is set,
+#      else its daily 04:17 UTC run picks the release up
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag to release, e.g. v5.1.9 (already pushed)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  checks: read
+  actions: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  GH_TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
+  APT_REPO: usermaneGermane/SecretSpace-apt
+  APT_PACKAGES: https://usermanegermane.github.io/SecretSpace-apt/dists/stable/main/binary-all/Packages
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    # Up to 40 minutes waiting for the tests (a run on main takes a few),
+    # 15 for apt, a few for the rest.
+    timeout-minutes: 75
+    steps:
+      - name: The tag is a version tag
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+            echo "::error::'$TAG' is not a version tag (vX.Y.Z or vX.Y.Z-alpha.N)"; exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 0
+
+      - name: The tag matches version.py and the release notes are there
+        run: |
+          set -euo pipefail
+          read -r version deb_version < <(python3 -I -c 'import sys; sys.path.insert(0, "deb"); import build_deb as b; v = b.read_version(); print(v, b.deb_version(v))')
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::The tag is $TAG but server/version.py at it says $version"; exit 1
+          fi
+          notes="release-notes/$version.md"
+          if [ ! -s "$notes" ] || ! grep -q '[^[:space:]]' "$notes"; then
+            echo "::error::$notes is missing or empty: add it in the version's pull request"; exit 1
+          fi
+          prerelease=false
+          [[ "$version" == *-* ]] && prerelease=true
+          {
+            echo "VERSION=$version"
+            echo "DEB_VERSION=$deb_version"
+            echo "DEB=secretspace-server_${deb_version}_all.deb"
+            echo "TGZ=secretspace-server-linux-$version.tar.gz"
+            echo "NOTES=$notes"
+            echo "TITLE=SecretSpace Sync Server for Linux $version"
+            echo "PRERELEASE=$prerelease"
+          } >> "$GITHUB_ENV"
+          echo "Version $version, package $deb_version, pre-release: $prerelease"
+
+      - name: The tagged commit is on main
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse "refs/tags/$TAG^{commit}")
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "::error::$TAG ($sha) is not on main: only a merged commit is released"; exit 1
+          fi
+          echo "SHA=$sha" >> "$GITHUB_ENV"
+          echo "$TAG = $sha, on main"
+
+      - name: Every required check on that commit passed
+        run: |
+          set -euo pipefail
+          required=("deb (ubuntu-22.04)" "deb (ubuntu-24.04)" "pytest (3.10)"
+                    "pytest (3.12)" "pytest (3.13)")
+          start=$SECONDS
+          while :; do
+            # The newest run of each check (a re-run has a higher id).
+            gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
+              --jq '.check_runs[] | select(.app.slug == "github-actions")
+                    | [.id, .name, .status, (.conclusion // "")] | @tsv' > checks.tsv
+            waiting=()
+            for name in "${required[@]}"; do
+              line=$(awk -F'\t' -v n="$name" '$2 == n' checks.tsv | sort -t$'\t' -k1,1n | tail -n1)
+              if [ -z "$line" ]; then
+                # Just merged: the tests run may not have started yet.
+                if (( SECONDS - start > 300 )); then
+                  echo "::error::No '$name' check on $SHA: did the tests run on main?"; exit 1
+                fi
+                waiting+=("$name (not started)")
+                continue
+              fi
+              IFS=$'\t' read -r _ _ status conclusion <<< "$line"
+              if [ "$status" != completed ]; then
+                waiting+=("$name ($status)")
+              elif [ "$conclusion" != success ]; then
+                echo "::error::'$name' on $SHA concluded '$conclusion': nothing is released"; exit 1
+              fi
+            done
+            if [ ${#waiting[@]} -eq 0 ]; then
+              echo "All ${#required[@]} required checks passed on $SHA"; break
+            fi
+            if (( SECONDS - start > 40 * 60 )); then
+              echo "::error::Still not finished after 40 minutes: ${waiting[*]}"; exit 1
+            fi
+            echo "Waiting for: ${waiting[*]}"
+            sleep 30
+          done
+
+      - name: The tested package and the source
+        run: |
+          set -euo pipefail
+          run=$(gh run list -R "$REPO" --workflow tests.yml --branch main --commit "$SHA" \
+                  --status success -L 20 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run" ]; then
+            echo "::error::No successful tests.yml run on main for $SHA"; exit 1
+          fi
+          mkdir pkg
+          if ! gh run download "$run" -R "$REPO" -n secretspace-server-deb -D pkg; then
+            echo "::error::Run $run has no secretspace-server-deb artifact (expired after 90 days?)"; exit 1
+          fi
+          ls -l pkg
+          found=$(find pkg -mindepth 1 -printf '%P ')
+          if [ "$found" != "$DEB " ]; then
+            echo "::error::Expected only $DEB in the artifact of run $run, found: $found"; exit 1
+          fi
+          package=$(dpkg-deb -f "pkg/$DEB" Package)
+          got=$(dpkg-deb -f "pkg/$DEB" Version)
+          if [ "$package" != secretspace-server ] || [ "$got" != "$DEB_VERSION" ]; then
+            echo "::error::pkg/$DEB is $package $got, not secretspace-server $DEB_VERSION"; exit 1
+          fi
+          git archive --format=tar.gz --prefix="${TGZ%.tar.gz}/" -o "pkg/$TGZ" "$SHA"
+          tar xzf "pkg/$TGZ" -O "${TGZ%.tar.gz}/server/version.py" | grep -xF "__version__ = \"$VERSION\"" > /dev/null
+          (cd pkg && sha256sum "$TGZ" "$DEB" > SHA256SUMS.txt)
+          cat pkg/SHA256SUMS.txt
+          hash=$(sha256sum "pkg/$DEB" | cut -d' ' -f1)
+          echo "HASH=$hash" >> "$GITHUB_ENV"
+          echo "From tests run $run: $DEB, sha256 $hash"
+
+      - name: A draft release with the package
+        run: |
+          set -euo pipefail
+          if is_draft=$(gh release view "$TAG" -R "$REPO" --json isDraft --jq .isDraft 2> view.err); then
+            if [ "$is_draft" != true ]; then
+              echo "::error::$TAG is already published: it is not changed. Release a new version instead."; exit 1
+            fi
+            echo "A draft for $TAG is there: its files are uploaded again"
+          elif grep -q "release not found" view.err; then
+            flags=()
+            [ "$PRERELEASE" = true ] && flags+=(--prerelease)
+            gh release create "$TAG" -R "$REPO" --draft --verify-tag \
+              --title "$TITLE" --notes-file "$NOTES" "${flags[@]}"
+          else
+            cat view.err; exit 1
+          fi
+          gh release upload "$TAG" -R "$REPO" "pkg/$TGZ" "pkg/$DEB" pkg/SHA256SUMS.txt --clobber
+
+      - name: The uploaded files download and match
+        run: |
+          set -euo pipefail
+          rm -rf check && mkdir check
+          gh release download "$TAG" -R "$REPO" -D check
+          found=$(find check -mindepth 1 -printf '%P\n' | sort | xargs)
+          want=$(printf '%s\n' "$TGZ" "$DEB" SHA256SUMS.txt | sort | xargs)
+          if [ "$found" != "$want" ]; then
+            echo "::error::The draft holds: $found; expected: $want"; exit 1
+          fi
+          (cd check && sha256sum -c SHA256SUMS.txt)
+          cmp check/SHA256SUMS.txt pkg/SHA256SUMS.txt
+          got=$(sha256sum "check/$DEB" | cut -d' ' -f1)
+          if [ "$got" != "$HASH" ]; then
+            echo "::error::The downloaded $DEB is $got, not $HASH: the release stays a draft"; exit 1
+          fi
+          echo "Downloaded again: $DEB $got"
+
+      - name: Publish
+        run: |
+          set -euo pipefail
+          if [ "$PRERELEASE" = true ]; then
+            gh release edit "$TAG" -R "$REPO" --draft=false --prerelease --latest=false \
+              --title "$TITLE" --notes-file "$NOTES"
+            state=$(gh release view "$TAG" -R "$REPO" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')
+            [ "$state" = "false true" ] || { echo "::error::$TAG is not a published pre-release ($state)"; exit 1; }
+            echo "Published $TAG as a pre-release"; exit 0
+          fi
+          gh release edit "$TAG" -R "$REPO" --draft=false --latest \
+            --title "$TITLE" --notes-file "$NOTES"
+          for _ in $(seq 1 10); do
+            latest=$(gh api "repos/$REPO/releases/latest" --jq .tag_name || true)
+            [ "$latest" = "$TAG" ] && { echo "Published $TAG, marked Latest"; exit 0; }
+            sleep 6
+          done
+          echo "::error::$TAG is published but Latest is '$latest'"; exit 1
+
+      - name: The apt repository has it
+        env:
+          APT_DISPATCH_TOKEN: ${{ secrets.APT_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          summary() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          apt_has() {
+            local packages
+            packages=$(curl -fsS "$APT_PACKAGES?cb=$(date +%s)$RANDOM") || return 1
+            grep -qF "SHA256: $HASH" <<< "$packages"
+          }
+          if [ "$PRERELEASE" = true ]; then
+            summary "$TAG is a pre-release: the apt repository serves only the Latest release, so it is not updated."
+            exit 0
+          fi
+          if apt_has; then summary "The apt repository already has $DEB ($HASH)."; exit 0; fi
+          if [ -z "${APT_DISPATCH_TOKEN:-}" ]; then
+            summary "Released $TAG. APT_DISPATCH_TOKEN is not set, so the apt repository was not started: its daily run at 04:17 UTC picks the release up (or run publish.yml in $APT_REPO by hand)."
+            exit 0
+          fi
+          GH_TOKEN="$APT_DISPATCH_TOKEN" gh workflow run publish.yml -R "$APT_REPO"
+          echo "Started publish.yml in $APT_REPO; waiting for $HASH in $APT_PACKAGES"
+          for _ in $(seq 1 30); do
+            sleep 30
+            if apt_has; then summary "Released $TAG; the apt repository serves $DEB ($HASH)."; exit 0; fi
+          done
+          echo "::error::$TAG IS RELEASED (that is final and fine), but the apt repository did not show $DEB (SHA256: $HASH) within 15 minutes. Check the publish.yml run in $APT_REPO; its daily 04:17 UTC run also picks the release up."
+          exit 1

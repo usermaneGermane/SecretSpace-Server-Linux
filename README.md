@@ -53,30 +53,24 @@ change, so check each project's own website before you choose.
 ## In more detail
 
 A place to keep your encrypted vault so two PCs can stay in step. It stores
-one blob per user, numbers each revision, and refuses a write computed against
+one blob per vault, numbers each revision, and refuses a write computed against
 an old one.
 
 **It cannot read your passwords.** The client encrypts the vault with your
 master password before anything is sent, so this process holds AES-256-GCM
-ciphertext and no key. There is no account system, no password reset and no
-recovery path here, by design — the only secret that matters never leaves
-your PC.
+ciphertext and no key. There is no password reset here, by design — the only
+secret that matters never leaves your devices.
 
 Standard library only: no `pip install`, no virtualenv, nothing to keep
 patched beyond Python itself.
 
-**Which apps it serves.** Server **2.2.0** serves every line of the app:
+**Which apps it serves.** SecretSpace **5.0 and newer**, on Windows, Linux,
+Android and iPhone: accounts and their vaults (*API v2* below). Older apps
+are refused and told to update; see [Compatibility](#compatibility).
 
-- **SecretSpace 4** (Windows 4.0.0, Linux 2.0.0): accounts and vaults in the
-  current format. It needs this version of the server.
-- **SecretSpace 3** (Windows 3.x, Linux 1.x): the same accounts in the
-  format from before the rename, through the same routes (*API v2* below).
-  An account is converted by its owner's own app, when they update it; the
-  server keeps both forms side by side until then.
-- **SecretSpace 2.x** (Windows 2.x, Linux 0.x): one vault per user, through
-  the token routes, exactly as server 1.x did.
-
-Updating changes nothing for the apps: the same store, token and settings.
+**SecretSpace 2.x** (Windows 2.x, Linux 0.x) could sync here until 5.1.8.
+From 5.1.9 it cannot, and is told why. See
+[Vaults of SecretSpace 2.x](#vaults-of-secretspace-2x-519).
 
 This repository is the server for **Linux**, run by systemd. The other
 parts of SecretSpace have their own repositories:
@@ -87,6 +81,14 @@ parts of SecretSpace have their own repositories:
 | [SecretSpace-Client-Linux](https://github.com/usermaneGermane/SecretSpace-Client-Linux) | the app for Linux — from source or a .deb package |
 | [SecretSpace-Server-Windows](https://github.com/usermaneGermane/SecretSpace-Server-Windows) | the same server for Windows, with an installer |
 | **SecretSpace-Server-Linux** (this one) | the server for Linux |
+
+## New in 5.1.9: the old 2.x sync is gone
+
+The routes of SecretSpace 2.x, where one token shared by everyone opened
+every vault, are gone: they answer **410** and say that a newer SecretSpace is
+needed. No 5.x app used them. **Nothing is deleted**: see
+[Vaults of SecretSpace 2.x](#vaults-of-secretspace-2x-519). The token stays as
+the sign-up code for new accounts.
 
 ## New in 5.1.8: the admin page redesigned
 
@@ -234,7 +236,8 @@ The setup asks two things:
   from 1024 to 65535.
 
 It writes both to `/etc/secretspace/sync.env`, which the service reads, and
-creates the token in `/etc/secretspace/token` (readable by `secretspace` only). If
+creates the token, the sign-up code, in `/etc/secretspace/token` (readable by
+`secretspace` only). If
 ufw is already on, it adds the firewall rule for step 4 itself; if not, it
 prints the lines to run. At the end it prints the address to enter on your
 PCs. Run it again any time to change the address or port — see
@@ -245,7 +248,9 @@ unit sets `ProtectHome=yes`, which hides `/home` from it entirely, and on
 recent Ubuntu home folders are not readable by other users anyway. Run it
 from your home folder and it fails with "file not found".
 
-The token is the one shared secret between the server and your PCs. It is
+The token is the sign-up code: whoever has it can make an account here,
+until an admin makes another code or closes sign-up on the
+[admin web page](#server-admin-web-page-510). It opens nobody's account. It is
 never passed on the command line, which every user on the machine can read
 through `ps`.
 
@@ -282,8 +287,8 @@ free.
 ### 4. Limit who can connect
 
 Listening on every network (`0.0.0.0`) means exactly that. Your router
-already keeps the internet out unless you forward the port, and without the
-token every request is refused anyway — this step is a second layer, for the
+already keeps the internet out unless you forward the port, and without a
+login no vault is handed out anyway — this step is a second layer, for the
 day the router exposes the machine by accident (UPnP, a "DMZ host" setting, a
 forward someone adds) or the machine joins another network. Pick **one**:
 
@@ -342,32 +347,26 @@ has not been run.
 
 ### 6. Connect SecretSpace
 
-Show the token and copy it:
+Show the token, the sign-up code, and copy it:
 
 ```bash
 sudo cat /etc/secretspace/token
 ```
 
-**First PC (SecretSpace 2.x):** unlock your vault, open **Settings → Sync**, enter the address
-the setup printed, e.g. `http://192.168.1.50:8787`, and the token, and press **Save & sync**. It checks
-the connection, stores the settings only once the server answers, and uploads
-the vault. The address and token are kept **inside your vault**, which is
-encrypted — not in `config.json`, which is not.
+**First device:** in *Settings → Sync → Set up…* enter the address the setup
+printed, e.g. `http://192.168.1.50:8787`, and the token as the **sign-up
+code**; your account and its vaults are uploaded. **Every other device:**
+choose **Sign in from a server** on the login screen, with the same address;
+it needs no token.
 
-**Second PC:** on the login screen choose **Restore from server**, and enter
-the same address and token, your username and your master password. After
-that, press **Sync** on either PC whenever you like.
-
-That is SecretSpace 2.x. **SecretSpace 3:** in *Settings → Sync → Set up…*
-enter the address, and the token as the **sign-up code**; the account and
-its vaults are uploaded. On every other device choose **Sign in from a
-server** on the login screen. The token only lets someone make an account
-here: it opens no SecretSpace 3 account.
+The token only lets someone make an account here: it opens none. To give people
+a code of their own, or to close sign-up, use **Sign-up** on the admin page;
+the token then opens nothing.
 
 ### 7. Check it worked
 
 ```bash
-sudo ls -l /var/lib/secretspace/store/*/     # vault.enc appears after the first sync
+sudo ls -l /var/lib/secretspace/store/_v2/vaults/*/   # vault.enc appears after the first sync
 journalctl -u secretspace-sync -n 20         # recent requests
 ```
 
@@ -383,8 +382,7 @@ sudo python3 /opt/secretspace/server/secretspace_setup.py
 It offers the current values — press Enter to keep one — rewrites
 `/etc/secretspace/sync.env` and restarts the service. With ufw on, it also swaps
 the firewall rule: the old network/port rule goes, the new one comes in.
-What is left is the new address in Settings → Sync on every PC, in every
-synced vault.
+What is left is the new address in Settings → Sync on every device.
 
 For a script, skip the questions: `… secretspace_setup.py setup --host 0.0.0.0
 --port 9443`, or `… setup --keep --port 9443` to change only the port.
@@ -409,18 +407,19 @@ until you delete it: `sudo ufw status numbered`, then `sudo ufw delete N`.
 
 ## If the token leaks
 
+The token only lets someone **make an account** on this server, and only while
+no admin has made another sign-up code or closed sign-up. It opens no account
+and no vault. The quickest answer is **Close sign-up** on the admin page. Or
+replace it:
+
 ```bash
 sudo python3 /opt/secretspace/server/secretspace_setup.py new-token
 ```
 
 It asks for confirmation, writes a new random token to `/etc/secretspace/token`,
-restarts the service and prints the new value. From then on the old token is
-refused everywhere. On each PC, unlock each synced vault, open **Settings →
-Sync**, paste the new token, keep the address, and press **Save & sync**.
-
-A leaked token lets someone read and overwrite the encrypted blobs, never
-decrypt them — but replace it anyway, and if the vault might have been
-copied, change the master password too.
+restarts the service and prints the new value. Devices that already sync are
+not affected. Look through **Accounts** on the admin page for any you do not
+know.
 
 ## Server admin web page (5.1.0)
 
@@ -453,7 +452,7 @@ the first time, as it is the server's own: check that its SHA-256 is the one
 | Status | one health panel (sync running since when, HTTPS and the certificate's expiry, the last backup, disk use), then the version and whether an update is out (only when you ask), platform, ports, the apps served, store size, admin networks, and counts of accounts, vaults and backups | check for an update, update, restart |
 | Accounts | name, vaults, last login, since when; a badge only for Disabled (and by whom) or Not post-quantum yet | find by name, disable, enable, delete (refused while it is the only owner of a vault others are in) |
 | Vaults | your own label for it, its short id, its owner, whom it is shared with (and their roles), size, last change, a badge when a key is not post-quantum yet — not the name, which is encrypted on the devices | find by label, id or member, label it, take a member out, delete a vault (kept in `_v2/deleted`) |
-| Sign-up | open or closed, the code | a new code, copy the code, close (or open) sign-up, show the token |
+| Sign-up | open or closed, the code | a new code, copy the code, close (or open) sign-up, show the token while it is the code |
 | Web admins | names, last login | add, change a password, remove (not yourself) |
 | Log | sign-ins, failed logins, every admin action, by day; the last 50 web requests, folded | show everything, sign-ins, failed or admin actions; search by name, address or action; download as CSV |
 | Network and HTTPS | the sync port, the page's port, the certificate (expiry, names, SHA-256), who may open the page (admin networks), extra firewall addresses | change a port, change who may open the page (5.1.6), let an address in or out, make a new certificate (every device then needs the new certificate file) |
@@ -599,8 +598,9 @@ against a server older than the app.
 Up to 2.0.0 a server lived under the project's old name: `/opt/passman`,
 `/etc/passman`, `/var/lib/passman`, the service `passman-sync`, the user
 `passman`. `migrate` gives all of it the current names in one go. **The
-port, the token and the vaults do not change**, so no PC needs a new
-setting, and SecretSpace 2.x and 3 apps keep syncing as before.
+port, the token and the vaults do not change**. The current server serves
+SecretSpace 5.0 and newer; vaults of 2.x apps are kept but no longer synced
+([why](#vaults-of-secretspace-2x-519)).
 
 1. Get the code. A clone made before the rename is in
    `~/PassMan-Server-Linux`; it still updates (GitHub forwards the old
@@ -679,7 +679,8 @@ firewall.
 | `SECRETSPACE_PORT must be a port number` in the log | `sync.env` was edited by hand into something that is not a port — run the setup again |
 | `Cannot read the token file` in the log | `/etc/secretspace/token` is missing, or not owned by `secretspace` — redo the `chown` in step 2 |
 | `Address already in use` | Something else on the port — often the hand-started copy from step 3 still running |
-| SecretSpace: "rejected the sync token" | A stray space or line break when pasting; copy it again. Or the token was replaced with `new-token` — paste the new one |
+| SecretSpace: "Bad or missing sign-up code" | A stray space or line break when pasting; copy it again. Or the code was replaced: see **Sign-up** on the admin page |
+| SecretSpace: "no longer syncs SecretSpace 2.x vaults" | The app is a 2.x one: see [Vaults of SecretSpace 2.x](#vaults-of-secretspace-2x-519) |
 | SecretSpace: "Could not reach …" | Wrong address or port in Settings → Sync, the PC is on another network, or the firewall is blocking it |
 | It worked, then stopped | The server's address changed — see below |
 | SecretSpace asks for a master password when you press Sync | Expected after a password change on another PC (or on this one while offline) — see [Changing the master password](https://github.com/usermaneGermane/SecretSpace-Client-Windows#changing-the-master-password-of-a-vault-you-sync) |
@@ -697,46 +698,33 @@ listens on whatever address the machine has. Three other things do:
    ```
    If you used step 4B instead, run the setup again and pick the new
    address; it restarts the service.
-2. **Every PC, every vault.** The address is stored inside each vault, so on
-   each PC unlock each synced vault, open Settings → Sync, enter the new
-   address, keep the token, and press **Save & sync**.
+2. **Every device.** Open Settings → Sync and change the address; leave the
+   token empty.
 3. **A DHCP reservation**, so it does not change again. If `ip -4 addr show`
    says `dynamic` next to the address, the server is still getting it from
    DHCP.
 
 ## Removing a vault
 
-A vault lives in two kinds of place: each PC that syncs it, and its folder on
-the server. Removing only the server's copy does not get rid of it — the next
-time any of those PCs syncs, it sees an empty server and **uploads the vault
-again**. That is deliberate: an empty server can just as well be a new
-server or a lost disk, and wiping your PCs in response would be the one
-outcome that loses data.
+Delete a shared vault in an app (its owner can), or on the admin page's
+**Vaults**: it disappears from every device at the next sync and is kept in
+`_v2/deleted`. The personal vault goes with its account: **Accounts →
+Delete** on the admin page.
 
-To get rid of a vault for good:
+## Vaults of SecretSpace 2.x (5.1.9)
 
-1. **On every PC that has it:** if you might want it back one day, save a
-   copy first (Settings → *Save encrypted backup*). Then unlock it and use
-   Settings → **Delete this user**, which removes the vault, its backup and
-   its sync state on that PC.
-2. **Then on the server:**
-   ```bash
-   sudo ls /var/lib/secretspace/store/              # check the exact name
-   sudo rm -r /var/lib/secretspace/store/<username>
-   ```
-   This removes the current copy, `meta.json` and all its history. The
-   service does not need stopping; it reads the files on every request.
+A 2.x app kept one vault per user on the server, in `/var/lib/secretspace/store/<name>/`,
+beside `_v2`. From 5.1.9 the server no longer reads, changes or deletes
+those folders, and no app can reach them. They stay, history included, and the
+backups made on the admin page still include them.
 
-PCs first, server second: the other way round, a PC that syncs in between
-simply puts it back.
+To go on with such a vault: install SecretSpace 5 on a PC, make an
+account, and choose **Import → A 2.x vault file**. Take the vault from the
+PC that had it or, if that is gone, a copy of `vault.enc` from its folder
+on the server. It opens with its 2.x master password, and is only read.
 
-> SecretSpace builds from before this was fixed did the opposite — a PC syncing
-> against a server whose copy had been removed **deleted every entry on the
-> PC**. If your PCs have not been rebuilt since, follow the order above
-> strictly. To recover from it: close SecretSpace without saving anything else,
-> then copy `vault\<username>.vault.enc.bak` over
-> `vault\<username>.vault.enc` — the backup holds the version from just
-> before that sync, until the next save replaces it.
+Once you are sure that nobody needs one any more, you may delete its folder.
+Never delete `_v2`: it holds the accounts and their vaults.
 
 ## Where things live
 
@@ -748,7 +736,7 @@ simply puts it back.
 | `/usr/lib/systemd/system/secretspace-sync.service` | the service definition (installed with apt) |
 | `/usr/sbin/secretspace-setup` | runs the setup (installed with apt) |
 | `/etc/secretspace/sync.env` | the address and port (`SECRETSPACE_HOST`, `SECRETSPACE_PORT`) |
-| `/etc/secretspace/token` | the shared token (`600`, owned by `secretspace`) |
+| `/etc/secretspace/token` | the token, the sign-up code (`600`, owned by `secretspace`) |
 | `/var/lib/secretspace/store/` | the encrypted vaults and their history |
 | `/var/lib/secretspace/store/_v2/admin_web.json` | the admin web page's admins: scrypt hashes (`secretspace-setup admin`) |
 | `/var/lib/secretspace/store/_v2/admin_labels.json` | the web admins' labels for vaults (5.1.5), seen on the admin page only |
@@ -827,13 +815,14 @@ chmod 600 token
 python3 secretspace_server.py --host 0.0.0.0 --port 8787
 ```
 
-The token is read from `server/token` and vaults land in `server/store/`;
+The token, the sign-up code, is read from `server/token` and vaults land in `server/store/`;
 both are gitignored. It stops when you close the terminal, so use the
 service for anything real.
 
 ## API
 
-Every route but `/health` needs `Authorization: Bearer <token>`.
+Every route but `/health` and those marked *anyone* below needs
+`Authorization: Bearer <session>`.
 An app says what it is in `X-SecretSpace-Client: windows/4.7.0`; one older
 than `min_client` gets `426` with the reason. An app that sends no such header
 (before Windows 4.7 / Linux 2.6) is not refused this way. From 5.0.0,
@@ -842,32 +831,17 @@ than `min_client` gets `426` with the reason. An app that sends no such header
 | Route | Method | Purpose |
 | --- | --- | --- |
 | `/health` | GET | liveness, this server's version and the oldest apps it takes (`min_client`); no token needed |
-| `/vault/<user>/meta` | GET | `{revision, sha256, updated_at, size, key_generation}` — cheap poll |
-| `/vault/<user>` | GET | the blob plus its metadata; `blob: null` if nothing stored |
-| `/vault/<user>` | PUT | store a new revision |
+| `/v2/...` | | accounts, sessions and vaults: see *API v2* below |
+| `/vault/...` | any | the routes of SecretSpace 2.x, gone since 5.1.9: **410** with `{"error": "..."}`, the same for every method, with a token or without, whether or not a vault of that name is stored |
 
-`PUT` takes `{"blob": "<base64>"}` and requires `If-Match: <revision>` — the
-revision you merged against. Two optional headers:
-
-- `X-SecretSpace-Key-Generation: <n>` — how many times the vault's master
-  password has changed. Stored as-is; kept unchanged when absent.
-- `X-SecretSpace-Drop-History: 1` — discard every earlier revision, including
-  the one being replaced. Sent after a password change.
-
-The server replies:
-
-- **200** with the new metadata,
-- **409** if it has moved on (pull, merge again, retry),
-- **428** if `If-Match` was missing on a vault that already exists.
-
-A first push may omit `If-Match`. `If-Match: *` overwrites whatever is there,
-which the client never sends — it exists for recovering by hand.
+Any other path is **404**. `"api": [2]` in `/health` names the APIs served; up
+to 5.1.8 it was `[1, 2]`, 1 being the 2.x routes.
 
 ### API v2: accounts
 
 Server **2.0** added accounts, for SecretSpace 3 and later. The paragraphs
-below name the version in which each part arrived. It sits beside the routes
-above, which stay exactly as they are for 2.x clients. The server still never
+below name the version in which each part arrived. It sat beside the routes
+of 2.x, which ended in 5.1.9. The server never
 sees a master password, a Secret Key or a vault key: an account is the
 client's **Login Key** (stored as a salted scrypt hash), its public key, and
 its keyset and recovery copy, both sealed on the device. A vault is a blob
@@ -876,12 +850,12 @@ like a 2.x one, with the same revision, `If-Match` and history rules.
 | Route | Method | Who | Purpose |
 | --- | --- | --- | --- |
 | `/v2/prelogin/<user>` | GET | anyone | the Argon2id salt and cost a device needs to turn the master password into keys. A name with no account gets a made-up, stable answer, so this says nothing about which names exist |
-| `/v2/accounts` | POST | the server's **token**, as the sign-up code | make an account (and its personal vault) |
+| `/v2/accounts` | POST | the sign-up code: the server's **token** until an admin sets one | make an account (and its personal vault) |
 | `/v2/login` | POST | anyone | Login Key → a session, valid 12 hours. After 10 wrong tries in 15 minutes the name is paused for a minute |
 | `/v2/logout` | POST | session | end this session |
 | `/v2/me` | GET | session | the account: public key, signing key, post-quantum keys (`mlkem_public`, `mldsa_public`, `pq_sig`, `pq_sig_mldsa`; `""` until set), `can_recover` (whether a recovery proof is stored), keyset, recovery copy, its vaults (each with its role, key generation and member count) |
 | `/v2/me/keyset` | PUT | session | a new master password: new keyset and Login Key; every other session of the account ends |
-| `/v2/vaults/<id>` | GET / PUT | session, member | the vault blob, as `/vault/<user>` (PUT: owner or editor; it must be a PMV3 file naming this vault) |
+| `/v2/vaults/<id>` | GET / PUT | session, member | the vault blob with its metadata (`blob: null` if nothing is stored yet); PUT: owner or editor, a vault file naming this vault (see *Uploads* below) |
 | `/v2/vaults/<id>/meta` | GET | session, member | its metadata |
 | `/v2/vaults` | POST | session | make a further vault, owned by the caller (**201**): `{id, name, wrapped_key, key_sig, key_sig_pq}` (from 5.0.0 the hybrid wrap and both signatures are required). **400** for a bad id, name or key, **409** if the id is in use, **403** past 50 vaults |
 | `/v2/vaults/<id>/name` | PUT | session, owner | change the vault's name (not for the personal vault) |
@@ -902,8 +876,18 @@ like a 2.x one, with the same revision, `If-Match` and history rules.
 | `/v2/vaults/<id>/key-sig-pq` | POST | session, the key's signer | add the post-quantum signature to a wrapped key that has only its classic one: `{member, key_sig_pq}`, 3309 bytes in base64. Only the account that signed that member's key (`key_signer`), only when the key has a `key_sig`, and only once: the same signature again is **200**, another **409**; **409** too for a key without `key_sig`, **403** for a member who did not sign it, **404** for a name not in the vault, **400** for a wrong length. From 2.7.0 (Linux) / 2.6.0 (Windows) |
 
 Sessions are sent as `Authorization: Bearer <session>`. The server's token
-is not a session and opens no account; a session opens no 2.x vault. A vault
-you are not a member of answers 404, the same as one that does not exist.
+is not a session and opens no account. A vault you are not a member of
+answers 404, the same as one that does not exist.
+
+**Uploads.** `PUT /v2/vaults/<id>` takes `{"blob": "<base64>"}` and requires
+`If-Match: <revision>` — the revision you merged against. Two optional
+headers: `X-SecretSpace-Key-Generation: <n>` is stored as it is, and
+`X-SecretSpace-Drop-History: 1` discards every earlier revision. The answer
+is **200** with the new metadata `{revision, sha256, updated_at, size,
+key_generation}`, **409** if the vault has moved on (pull, merge again,
+retry), or **428** if `If-Match` was missing on a vault that already exists. A
+first push may omit it; `If-Match: *` overwrites whatever is there, which the
+client never sends.
 
 Server **2.0.0-alpha.2** lets an account hold **several vaults**: the
 personal one, which every account has, and up to **50** more (`MAX_VAULTS_PER_ACCOUNT`
@@ -1031,29 +1015,23 @@ answers).
 Inside the store directory (`/var/lib/secretspace/store` with the service):
 
 ```
-<user>/vault.enc        the current blob — encrypted
-<user>/meta.json        revision, sha256, timestamp, key generation — not encrypted
-<user>/history/*.enc    the last 20 revisions — encrypted
+_v2/vaults/<id>/vault.enc      the current blob — encrypted
+_v2/vaults/<id>/meta.json      revision, sha256, timestamp, key generation — not encrypted
+_v2/vaults/<id>/history/*.enc  the last 20 revisions — encrypted
+_v2/...                        accounts, sessions, logs: see API v2
+<name>/                       a vault of SecretSpace 2.x, no longer served
 ```
 
-One folder per SecretSpace username, so several vaults can share one server
-without touching each other. `vault.enc` and the history are the same
-AES-256-GCM files as on the PCs; the server never has the key. `meta.json`
-and the folder name are plain: they reveal the username, when it last synced
-and roughly how large the vault is — never an entry.
-
-Each history file stays encrypted with the master password in use when it was
-written. When you change a master password, SecretSpace offers to delete them —
-ticked by default — since they would still open with the old one. The key
-generation in `meta.json` counts those changes; it holds nothing secret, and
-lets a PC tell whether the copy here is under an older or a newer password
-than its own.
+`vault.enc` and the history are the same AES-256-GCM files as on the devices;
+the server never has the key. `meta.json` is plain: it reveals when the vault
+last synced and roughly how large it is — never an entry.
 
 History is server-side undo, in the same spirit as the client's archive. To
 roll back: `sudo systemctl stop secretspace-sync`, copy the revision you want over
 `vault.enc` (keeping it owned by `secretspace`), delete `meta.json` so the
 numbering restarts, and start the service again. Every client then sees a
-revision it did not expect and re-merges, which is the safe outcome.
+revision it did not expect and re-merges, which is the safe outcome. A new
+vault key deletes the history, as the old key would still open it.
 
 ## Backups
 
@@ -1069,10 +1047,7 @@ page's **Backups** makes a copy of the store on demand, in
 Only basic rate limiting (10 wrong logins in 15 minutes pause that name for
 a minute; the admin page waits after 5), and no access logging beyond the
 basics; put it behind
-nginx or Caddy if you want those. No multi-user isolation on the 2.x routes beyond the username
-in the path — everyone with the token can read every user's blob, so treat
-the token as a single trust boundary (API v2 accounts each have their own
-login). No push notification: the client syncs
+nginx or Caddy if you want those. No push notification: the client syncs
 when you press the button.
 
 ### Two formats, side by side (2.1.0)
@@ -1099,7 +1074,7 @@ out by someone else's update:
 The names from before the rename are still **read**, never written: the
 headers `X-PassMan-Key-Generation` / `X-PassMan-Drop-History` from older
 apps, and `PASSMAN_HOST` / `PASSMAN_PORT` / `PASSMAN_TOKEN` in the
-environment. They will go together with the 2.x routes in a later major
+environment. They will go in a later major version.x routes in a later major
 version.
 
 ### Post-quantum keys (2.6.0)
@@ -1303,6 +1278,35 @@ both servers, Android and iPhone) share one version number. Before that it
 had its own (1.3.0 when the repositories were split, up to 2.7.0), separate
 from the apps' and from the Windows server's.
 
+## Releasing
+
+GitHub makes the releases; no PC is involved.
+
+1. In the version's pull request, bump `server/version.py`, add the version
+   to `CHANGELOG.md` and write `release-notes/X.Y.Z.md`, the release's text
+   (see [release-notes/README.md](release-notes/README.md)).
+2. Merge it. GitHub tags the merged commit `vX.Y.Z` and starts the release
+   (`.github/workflows/auto-tag.yml`). It never moves a tag, and never tags a
+   version older than the newest one. By hand it works too:
+   `git tag -a vX.Y.Z -m "SecretSpace Sync Server for Linux X.Y.Z" <sha> && git push origin vX.Y.Z`.
+3. `.github/workflows/release.yml` checks that the tag matches `version.py`,
+   that the commit is on `main` and that every test job on it passed (waiting
+   for them if they are still running). It takes the `secretspace-server-deb`
+   artifact of that tests run, so the released package is the tested one,
+   adds the source archive and `SHA256SUMS.txt`, uploads them to a draft
+   release, downloads and checks them, and only then publishes it as
+   **Latest**. Any failure leaves a draft; a published release is never
+   changed.
+4. The [apt repository](https://github.com/usermaneGermane/SecretSpace-apt),
+   which the admin page's *Update* installs from, takes the Latest release at
+   its daily run (04:17 UTC). With an `APT_DISPATCH_TOKEN` secret here (a
+   fine-grained token with Actions read and write on SecretSpace-apt) the
+   release starts that run at once and waits for the package.
+
+A version with a pre-release tag (`vX.Y.Z-alpha.N`) is published as a
+*Pre-release*, not Latest, and apt does not get it. To run a release again
+that stayed a draft: `gh workflow run release.yml -f tag=vX.Y.Z`.
+
 ## Development
 
 ```
@@ -1315,7 +1319,7 @@ temporary folder and fake `ip`, `systemctl` and `ufw`. GitHub Actions runs
 them on Ubuntu for every pull request and every push to `main`.
 
 `tests/test_server_http.py` talks to a real server on a free port of
-127.0.0.1, with no client involved: the token, which paths exist, If-Match
+127.0.0.1, with no client involved: the sign-up token, which paths exist, If-Match
 (including two pushes racing for one revision), malformed and oversized
 bodies, the history limit and the access log. It is the same file in
 SecretSpace-Server-Windows.
