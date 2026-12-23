@@ -1,5 +1,57 @@
 # SecretSpace sync server for Linux
 
+[![Latest release](https://img.shields.io/github/v/release/usermaneGermane/SecretSpace-Server-Linux?label=release)](https://github.com/usermaneGermane/SecretSpace-Server-Linux/releases/latest)
+[![Licence](https://img.shields.io/github/license/usermaneGermane/SecretSpace-Server-Linux?label=licence)](LICENSE)
+[![tests](https://img.shields.io/github/actions/workflow/status/usermaneGermane/SecretSpace-Server-Linux/tests.yml?branch=main&label=tests)](https://github.com/usermaneGermane/SecretSpace-Server-Linux/actions/workflows/tests.yml)
+![Platform: Ubuntu 22.04+ | Debian 12+](https://img.shields.io/badge/platform-Ubuntu%2022.04%2B%20%7C%20Debian%2012%2B-blue)
+
+**SecretSpace is an open-source password manager, and this is its optional
+sync server for Linux.** It keeps your devices and shared vaults in step on
+your own network, and it only ever holds encrypted vaults: the apps encrypt
+everything on your devices, with post-quantum protection for the vault keys.
+The apps work without it; you need it only to sync.
+
+**Install** with apt, on Ubuntu 22.04 or newer or Debian 12 or newer:
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://usermanegermane.github.io/SecretSpace-apt/secretspace.gpg \
+  | sudo tee /etc/apt/keyrings/secretspace.gpg > /dev/null
+echo "deb [signed-by=/etc/apt/keyrings/secretspace.gpg] https://usermanegermane.github.io/SecretSpace-apt stable main" \
+  | sudo tee /etc/apt/sources.list.d/secretspace.list
+sudo apt update
+sudo apt install secretspace-server
+```
+
+Then `sudo secretspace-setup`: see [Install with apt](#install-with-apt-230-and-newer).
+
+| SecretSpace app | Repository | How you get it |
+|---|---|---|
+| Windows | [SecretSpace-Client-Windows](https://github.com/usermaneGermane/SecretSpace-Client-Windows) | installer from Releases |
+| Linux | [SecretSpace-Client-Linux](https://github.com/usermaneGermane/SecretSpace-Client-Linux) | apt, or a .deb from Releases |
+| Android | [SecretSpace-Android](https://github.com/usermaneGermane/SecretSpace-Android) | APK from Releases |
+| iPhone | [SecretSpace-iOS](https://github.com/usermaneGermane/SecretSpace-iOS) | work in progress: build it yourself |
+| Browser extension (Chrome, Edge, Brave, Firefox) | [SecretSpace-Browser](https://github.com/usermaneGermane/SecretSpace-Browser) | fills from the Windows or Linux app |
+| Sync server for Windows | [SecretSpace-Server-Windows](https://github.com/usermaneGermane/SecretSpace-Server-Windows) | installer from Releases (optional) |
+| **Sync server for Linux** | **SecretSpace-Server-Linux** (this one) | apt, or a .deb from Releases (optional) |
+
+## SecretSpace and other password managers
+
+A rough guide to a few facts side by side (December 2026). They
+change, so check each project's own website before you choose.
+
+| | SecretSpace | Bitwarden | KeePassXC | 1Password |
+|---|---|---|---|---|
+| Open source | yes (GPL-3.0) | yes (GPL-3.0 and AGPL-3.0; some parts under its own licence) | yes (GPL) | no |
+| Sync between devices | optional, through a server you run yourself | Bitwarden's cloud, or a server you host yourself | no server: you sync the database file yourself | 1Password's cloud |
+| Online account needed | no: the account lives on your device | yes | no | yes |
+| Platforms | Windows, Linux, Android, iPhone (in progress), browser extension | Windows, macOS, Linux, Android, iOS, browser extensions, web | Windows, macOS, Linux, browser extension; phones through other KeePass apps | Windows, macOS, Linux, Android, iOS, browser extensions, web |
+| Price | free | free plan and paid plans | free | paid subscription |
+
+**Help and contributing:** [questions and ideas (Discussions)](https://github.com/usermaneGermane/SecretSpace-Server-Linux/discussions) · [reporting a security problem](SECURITY.md) · [contributing](CONTRIBUTING.md) · [what changed in each version](CHANGELOG.md).
+
+## In more detail
+
 A place to keep your encrypted vault so two PCs can stay in step. It stores
 one blob per user, numbers each revision, and refuses a write computed against
 an old one.
@@ -9,14 +61,6 @@ master password before anything is sent, so this process holds AES-256-GCM
 ciphertext and no key. There is no account system, no password reset and no
 recovery path here, by design — the only secret that matters never leaves
 your PC.
-
-**Formerly PassMan.** The project was renamed to SecretSpace in November
-2026, because another password manager already uses the name PassMan. Since
-2.1.0 everything a server is made of carries the new name too: its folders,
-its service, its user, its settings and its program files. A server
-installed before that is moved over by one command, which changes neither
-the port, the token nor the vaults: see
-[Updating a server from before 2.1.0](#updating-a-server-from-before-210).
 
 Standard library only: no `pip install`, no virtualenv, nothing to keep
 patched beyond Python itself.
@@ -1022,7 +1066,9 @@ page's **Backups** makes a copy of the store on demand, in
 
 ## What it does not do
 
-No rate limiting, and no access logging beyond the basics; put it behind
+Only basic rate limiting (10 wrong logins in 15 minutes pause that name for
+a minute; the admin page waits after 5), and no access logging beyond the
+basics; put it behind
 nginx or Caddy if you want those. No multi-user isolation on the 2.x routes beyond the username
 in the path — everyone with the token can read every user's blob, so treat
 the token as a single trust boundary (API v2 accounts each have their own
@@ -1290,6 +1336,16 @@ byte for byte the same), restarts on an upgrade, keeps the vaults on remove
 and purge, and waits for the setup on a fresh install. The package of each
 release is published to the SecretSpace apt repository
 ([SecretSpace-apt](https://github.com/usermaneGermane/SecretSpace-apt)).
+
+## Formerly PassMan
+
+**Formerly PassMan.** The project was renamed to SecretSpace in November
+2026, because another password manager already uses the name PassMan. Since
+2.1.0 everything a server is made of carries the new name too: its folders,
+its service, its user, its settings and its program files. A server
+installed before that is moved over by one command, which changes neither
+the port, the token nor the vaults: see
+[Updating a server from before 2.1.0](#updating-a-server-from-before-210).
 
 ## License
 
