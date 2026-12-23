@@ -78,6 +78,7 @@ jobs:
           sudo systemctl enable --now secretspace-sync
           sudo python3 /opt/secretspace/server/secretspace_setup.py tls on --yes
           sudo -u secretspace sh -c 'echo kept > /var/lib/secretspace/store/marker'
+          sudo -u secretspace sh -c 'mkdir /var/lib/secretspace/store/old && echo kept > /var/lib/secretspace/store/old/vault.enc'
           sudo sha256sum /etc/secretspace/token /etc/secretspace/server.crt /etc/secretspace/sync.env | sudo tee /root/before.sha
           for i in $(seq 30); do curl -fsS --cacert /etc/secretspace/server.crt https://127.0.0.1:8787/health && break; sleep 1; done
           curl -fsS --cacert /etc/secretspace/server.crt https://127.0.0.1:8787/health
@@ -98,6 +99,9 @@ jobs:
           grep -qx kept /var/lib/secretspace/store/marker
           for i in $(seq 30); do curl -fsS --cacert /etc/secretspace/server.crt https://127.0.0.1:8787/health && break; sleep 1; done
           curl -fsS --cacert /etc/secretspace/server.crt https://127.0.0.1:8787/health | grep -q secretspace-sync
+          # The routes of SecretSpace 2.x are gone (5.1.9); its files are not.
+          test "$(curl -sS -o /dev/null -w '%{http_code}' --cacert /etc/secretspace/server.crt https://127.0.0.1:8787/vault/old)" = 410
+          sudo grep -qx kept /var/lib/secretspace/store/old/vault.enc
           test "$(sudo secretspace-setup show-token)" = "$(sudo cat /etc/secretspace/token | tr -d '[:space:]')"
           sudo secretspace-setup tls show
           test ! -e /opt/secretspace/server/__pycache__   # secretspace-setup runs python3 -B
@@ -147,6 +151,7 @@ jobs:
           grep -q "Kept: the vaults" out.txt
           sudo sha256sum -c /root/before.sha
           grep -qx kept /var/lib/secretspace/store/marker
+          sudo grep -qx kept /var/lib/secretspace/store/old/vault.enc
           getent passwd secretspace
 
       - name: A fresh install waits for the setup, then runs
