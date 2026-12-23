@@ -74,6 +74,15 @@ jobs:
           sudo chown -R secretspace:secretspace /var/lib/secretspace
           sudo python3 /opt/secretspace/server/secretspace_setup.py setup --host 0.0.0.0 --port 8787
           sudo cp server/secretspace-sync.service /etc/systemd/system/
+          # Some of GitHub's machines have a proxy of their own on 443: the
+          # admin page is tested on 8443 there, on its default 443 elsewhere.
+          admin_port=443
+          if [ -n "$(sudo ss -Hltn 'sport = :443')" ]; then
+            sudo ss -ltnp 'sport = :443'
+            admin_port=8443
+            echo "SECRETSPACE_ADMIN_PORT=8443" | sudo tee -a /etc/secretspace/sync.env
+          fi
+          echo "ADMIN_PORT=$admin_port" >> "$GITHUB_ENV"
           sudo systemctl daemon-reload
           sudo systemctl enable --now secretspace-sync
           sudo python3 /opt/secretspace/server/secretspace_setup.py tls on --yes
@@ -106,15 +115,15 @@ jobs:
           sudo secretspace-setup tls show
           test ! -e /opt/secretspace/server/__pycache__   # secretspace-setup runs python3 -B
 
-      - name: The admin web page on 443, and its root helper on its socket
+      - name: The admin web page, and its root helper on its socket
         run: |
           set -eu
           systemctl is-active secretspace-admin-helper
           test "$(sudo stat -c '%U:%G %a' /run/secretspace-admin/helper.sock)" = "root:secretspace 660"
           echo 'a long admin password' | sudo secretspace-setup admin password ci --password-stdin
           sudo test "$(sudo stat -c %U /var/lib/secretspace/store/_v2/admin_web.json)" = secretspace
-          for i in $(seq 30); do curl -fsS --cacert /etc/secretspace/server.crt -o /dev/null https://127.0.0.1/admin/login && break; sleep 1; done
-          curl -fsS --cacert /etc/secretspace/server.crt https://127.0.0.1/admin/login | grep -q 'name="password"'
+          for i in $(seq 30); do curl -fsS --cacert /etc/secretspace/server.crt -o /dev/null "https://127.0.0.1:$ADMIN_PORT/admin/login" && break; sleep 1; done
+          curl -fsS --cacert /etc/secretspace/server.crt "https://127.0.0.1:$ADMIN_PORT/admin/login" | grep -q 'name="password"'
           curl -sS --cacert /etc/secretspace/server.crt https://127.0.0.1:8787/v2/admin/status | grep -q "moved to the web page"
           # The server's account may ask the helper; it takes an allowed
           # action and refuses anything else.
