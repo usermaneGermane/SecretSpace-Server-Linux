@@ -96,6 +96,8 @@ def test_control(tree):
 
 def test_deb_version():
     assert build_deb.deb_version("2.3.0") == "2.3.0"
+    # dpkg compares the parts as numbers, so apt updates 5.1.9 to it.
+    assert build_deb.deb_version("5.1.10") == "5.1.10"
     assert build_deb.deb_version("2.3.0-rc.1") == "2.3.0~rc.1"
 
 
