@@ -82,6 +82,20 @@ parts of SecretSpace have their own repositories:
 | [SecretSpace-Server-Windows](https://github.com/usermaneGermane/SecretSpace-Server-Windows) | the same server for Windows, with an installer |
 | **SecretSpace-Server-Linux** (this one) | the server for Linux |
 
+## New in 5.4.0: findings of a security review
+
+- **A stranger can no longer keep you out of your account** with wrong
+  passwords: they are counted per name *and* address. See
+  [Limits on trying](#limits-on-trying).
+- **Rights are checked when a change is made**, not only when its request
+  arrives. A removed owner could hold a request open and finish it after the
+  removal.
+- **Idle connections are ended, and there is a limit on them.** Up to 5.3
+  anyone who reached the port could use them all up.
+- **Failed tries have a log of their own** (`attempts.log`) and cannot push the
+  logins out of `logins.log`.
+- The setup never changes the owner of a file through a link.
+
 ## New in 5.1.10: what the logs keep, and who can ask
 
 - **The logs can hold less.** The addresses devices connect from can be
@@ -511,8 +525,9 @@ License, `Manrope-OFL.txt`); the page serves only those files, at
 **Its port and who may open it.** The page listens on **443** (sync stays on
 its own port, so no device changes), with the same certificate as the sync
 port, and only while HTTPS is on. It answers only **this machine and the
-private ranges** (10/8, 172.16/12, 192.168/16, fc00::/7, fe80::/10); anyone
-else gets 403 before any login page.
+private ranges** (10/8, 172.16/12, 192.168/16, fc00::/7, fe80::/10). A
+connection from anywhere else is closed at once, before HTTPS (5.4.0; a 403
+page up to 5.3).
 
 ```bash
 sudo secretspace-setup admin port 443                       # or another; 0 turns the page off
@@ -554,7 +569,9 @@ admin log (`admin_networks_set`).
 - Every form carries a per-login token, and every POST must come from the
   page itself (its `Origin`).
 - 5 failed logins in 15 minutes, per address and per name, pause logging in:
-  30 seconds, doubling with each further failure. Failed logins are logged.
+  30 seconds, doubling with each further failure. Failed logins are logged; a
+  pause is one line. A try counts from the moment it arrives, so many at once
+  get no more than one after the other (5.4.0).
 - Every change is in the log, with the admin's name and address (the address
   as [the log settings](#what-the-server-logs) say).
 - What needs root — a port, the firewall, a new certificate, an update, a
@@ -867,9 +884,9 @@ like a 2.x one, with the same revision, `If-Match` and history rules.
 | --- | --- | --- | --- |
 | `/v2/prelogin/<user>` | GET | anyone | the Argon2id salt and cost a device needs to turn the master password into keys. A name with no account gets a made-up, stable answer of the same shape, with a spelling of its own, as an account has. **429** when the address asked too often (5.1.10) |
 | `/v2/accounts` | POST | the sign-up code: the server's **token** until an admin sets one | make an account (and its personal vault) |
-| `/v2/login` | POST | anyone | Login Key → a session, valid 12 hours. After 10 wrong tries in 15 minutes the name is paused for a minute, whether or not it has an account; an address with too many failed tries waits as well (5.1.10). Both are **429** |
+| `/v2/login` | POST | anyone | Login Key → a session, valid 12 hours. Too many wrong tries, whether or not the name has an account, are **429**: see [Limits on trying](#limits-on-trying). **413** for a body over 64 KB |
 | `/v2/logout` | POST | session | end this session |
-| `/v2/me` | GET | session | the account: public key, signing key, post-quantum keys (`mlkem_public`, `mldsa_public`, `pq_sig`, `pq_sig_mldsa`; `""` until set), `can_recover` (whether a recovery proof is stored), keyset, recovery copy, its vaults (each with its role, key generation and member count) |
+| `/v2/me` | GET | session | the account: public key, signing key, post-quantum keys (`mlkem_public`, `mldsa_public`, `pq_sig`, `pq_sig_mldsa`; `""` until set), `can_recover` (whether a recovery proof is stored), keyset, recovery copy and its signature (`recovery_sig`, 5.4.0; `""` when it has none), its vaults (each with its role, key generation and member count) |
 | `/v2/me/keyset` | PUT | session | a new master password: new keyset and Login Key; every other session of the account ends |
 | `/v2/vaults/<id>` | GET / PUT | session, member | the vault blob with its metadata (`blob: null` if nothing is stored yet); PUT: owner or editor, a vault file naming this vault (see *Uploads* below) |
 | `/v2/vaults/<id>/meta` | GET | session, member | its metadata |
@@ -880,9 +897,9 @@ like a 2.x one, with the same revision, `If-Match` and history rules.
 | `/v2/me/pq-keys` | PUT | session | set the account's post-quantum keys: `{mlkem_public, mldsa_public, pq_sig, pq_sig_mldsa}`, 1184, 1952, 64 and 3309 bytes in base64. Once only: the same four again are **200**, any other **409**, a wrong length or a missing field **400** (see *Post-quantum keys* below) |
 | `/v2/accounts/<user>/public-key` | GET | session | another account's public key and signing key, and its name as the server spells it (the lookup ignores letter case). **404** for an unknown name. From 2.6.0 (Linux) / 2.5.0 (Windows) also its post-quantum keys (`""` until set) |
 | `/v2/recovery/<user>` | GET | anyone | the account's recovery copy: `{username, recovery}`, with the name as the server spells it (the lookup ignores letter case). A name with no account, or a disabled one, gets a made-up, stable copy of the same shape. **400** for an invalid name, **429** as for the pre-login |
-| `/v2/recovery` | POST | anyone | recover the account: `{username, recovery_proof, login_key, keyset, recovery}`. **200** with the right proof; **401** for a wrong proof, an unknown name, a disabled account or one with no proof stored yet (the same message for all; the last was a **409** up to 5.1.9); **400** for a bad input (a proof or Login Key that is not 32 bytes, a keyset that is a recovery copy or the other way round); **429** when the name is paused or the address has too many failed tries |
+| `/v2/recovery` | POST | anyone | recover the account: `{username, recovery_proof, login_key, keyset, recovery}`. **200** with the right proof; **401** for a wrong proof, an unknown name, a disabled account or one with no proof stored yet (the same message for all; the last was a **409** up to 5.1.9); **400** for a bad input (a proof or Login Key that is not 32 bytes, a keyset that is a recovery copy or the other way round); **429** after too many wrong tries. An optional `recovery_sig` as in `PUT /v2/me/recovery` |
 | `/v2/me/recovery-proof` | PUT | session | store the recovery proof (hashed): `{recovery_proof}`, 32 bytes in base64. Once only: the same proof again is **200**, another one **409**, a wrong length or bad base64 **400** |
-| `/v2/me/recovery` | PUT | session | a new 12-word phrase: `{recovery}`, the keyset sealed under it. **400** if it is not a recovery copy (kdf byte 0); the old phrase then opens nothing |
+| `/v2/me/recovery` | PUT | session | a new 12-word phrase: `{recovery}`, the keyset sealed under it. **400** if it is not a recovery copy (kdf byte 0); the old phrase then opens nothing. Optional from 5.4.0: `recovery_sig`, the account's signature of the copy, base64, at most 8 KB. The server keeps it and gives it back in `/v2/me`, unchecked; a copy sent without one removes the old one. Sign-up and recovery take it too |
 | `/v2/vaults/<id>/members` | GET | session, member | who is in the vault: `key_generation` and a list of `{username, role, added_by, added_at}`, sorted by name |
 | `/v2/vaults/<id>/members/<user>` | PUT | session, owner | add a member or change a role: `{role, wrapped_key, key_sig, key_sig_pq}` (from 5.0.0 the hybrid wrap and both signatures are required for a new member, and **409** when that account has no post-quantum keys). `role` is `owner`, `editor` or `reader`; `wrapped_key` is needed for a new member and ignored for an existing one. **400** for a bad role or key or for a personal vault, **404** for an unknown account, **403** past 50 members, **409** when it would leave the vault without an owner |
 | `/v2/vaults/<id>/members/<user>` | DELETE | session, yourself | leave the vault. **409** for its only owner. Anyone else is removed with `rotate` (an owner who tries this gets **400**) |
@@ -949,9 +966,11 @@ The server keeps a log, one JSON line per event, only ever appended:
   role changed or left, and the key was changed (with the new generation and
   who was removed). The vault's owners can read it with `GET
   /v2/vaults/<id>/log`.
-- `_v2/logins.log` for the whole server: logins, failed logins (with the
-  status), accounts made and passwords changed. Nothing in the API reads it;
-  read it on the server.
+- `_v2/logins.log` for the whole server: logins, accounts made, passwords
+  changed, recoveries and what admins did; and `_v2/attempts.log` (5.4.0):
+  failed logins and recoveries (with the status) and pauses. They are apart so
+  that a flood of wrong tries cannot push the logins out. Nothing in the API
+  reads them; read them on the server.
 
 Each line has the time, the event, the account that did it and the address
 it came from (in full, shortened or empty: see
@@ -1015,18 +1034,17 @@ phrase** when the master password is forgotten. It goes with the Windows
   stops working. A wrong proof changes nothing.
 - A new phrase can also be set from a session, without recovering
   (`PUT /v2/me/recovery`). The server checks only that it is a recovery copy.
-- Wrong proofs are counted with wrong logins: they share one count per name,
-  so after 10 wrong tries in 15 minutes of either kind, both a login and a
-  recovery for that name answer **429** for a minute. A successful login or
-  recovery clears the count.
-- `_v2/logins.log` gets `account_recovered`, `recovery_failed` (with the
-  status) and `recovery_phrase_changed` lines. They never hold the proof, the
+- Wrong proofs are counted with wrong logins, so after too many of either
+  kind both answer **429** ([Limits on trying](#limits-on-trying)). A
+  successful login or recovery clears the count of its address.
+- `_v2/logins.log` gets `account_recovered` and `recovery_phrase_changed`
+  lines, `_v2/attempts.log` `recovery_failed` (with the status). They never hold the proof, the
   Login Key or the copy.
 
 Everything v2 keeps is in `_v2/` inside the vault store (a 2.x name cannot
 start with `_`), so backing up the store backs it up too: `accounts/`,
 `sessions/` (stored hashed), `vaults/<id>/` (with its `members.json` and
-`audit.log`), `logins.log` and `server.key` (for the made-up pre-login
+`audit.log`), `logins.log`, `attempts.log` and `server.key` (for the made-up pre-login
 answers).
 
 ## What it keeps
@@ -1065,22 +1083,47 @@ page's **Backups** makes a copy of the store on demand, in
 
 Without a login, someone who reaches the port can ask for the start of a login
 (`GET /v2/prelogin/...`), ask for a recovery copy, and try to log in, recover
-an account or sign up. Two counts slow them down:
+an account or sign up. Three counts slow them down:
 
-- **Per name:** 10 wrong logins or recoveries in 15 minutes pause that name
-  for a minute, also a name with no account.
+- **Per name and address (5.4.0):** 10 wrong logins or recoveries of one name
+  from one address in 15 minutes make that address wait a minute before it
+  can try that name again, also a name with no account. Up to 5.3 the name
+  itself was paused, so a stranger could keep its owner out.
+- **Per name (5.4.0):** 100 wrong tries of one name from all addresses
+  together, then 6 more a minute. Past that only the addresses the account has
+  logged in from (the last 16, since the server started) are still heard.
 - **Per address (5.1.10):** 300 failed logins, recoveries and sign-ups, then
   20 more a minute; and 120 questions about a name (the two `GET` calls), then
-  12 more a minute. An IPv6 address counts by its /64 network. Past that the
-  answer is **429** "Too many attempts from this address. Wait a minute, then
-  try again." and `logins.log` gets one `address_paused` line.
+  12 more a minute. A try that is refused because of the first two counts
+  costs a twentieth of one. Past that the answer is **429** "Too many attempts
+  from this address. Wait a minute, then try again."
+
+An IPv6 address counts by its /64 network. A pause is one line in
+`_v2/attempts.log`, however many tries it refuses.
 
 Logins that work, syncing and everything else with a session are never
 counted, so a household or an office behind one address does not run into it.
-The counts are in memory, for at most 10,000 names and 10,000 addresses, and a
-restart clears them. `127.0.0.1` has no limit of its own: behind a reverse
-proxy on this machine everyone comes from it, and the limit is the proxy's job.
-The admin page has its own, stricter count (5 failed logins).
+The counts are in memory, for at most 10,000 of each, and a restart clears
+them. `127.0.0.1` has no limit per address: behind a reverse proxy on this
+machine everyone comes from it. **All devices behind one proxy also share the
+first count**, so there someone's wrong tries can still make a name wait: let
+the proxy limit addresses. The same goes for a stranger in your own network
+behind the same router address.
+
+**What this leaves.** Someone with very many addresses can keep a new device,
+or one that has not logged in since the server started, from logging in to a
+name they know. Devices that are logged in keep syncing. Guessing gains
+nothing: at most about 8,700 tries a day for one name, of a 256-bit key.
+
+The admin page has its own, stricter count (5 failed logins, per address and
+per name). Its name count is for all addresses together.
+
+**Connections (5.4.0).** 512 at a time to the sync port and 64 to the admin
+page, of which 64 and 32 from one address; one more is closed at once. A client has 15
+seconds for the TLS handshake and 15 for a request's headers. A body or an
+answer may stop for 30 seconds at most and must move at 4 KB a second on
+average, so the largest vault may take over half an hour. A connection
+between requests is kept for 30 seconds. The calls without a login take 64 KB.
 
 **What still says something about a name.** An account answers with its name as
 it was made, because the apps need it. A made-up answer is in small letters or
@@ -1097,7 +1140,8 @@ does write who connected, when and from where:
 
 | Where | What | How long |
 |---|---|---|
-| `_v2/logins.log` in the store | logins, failed logins, accounts, recoveries, every change on the admin page: time, event, name, address | until the file reaches 2 MB twice, or the days you set |
+| `_v2/logins.log` in the store | logins, accounts, recoveries, every change on the admin page: time, event, name, address | until the file reaches 2 MB twice, or the days you set |
+| `_v2/attempts.log` in the store | failed logins and recoveries, also on the admin page, and pauses (5.4.0; before, in `logins.log`) | the same |
 | `_v2/vaults/<id>/audit.log` in the store | per vault: uploads, members, key changes: time, event, name, address | the same |
 | the systemd journal, `journalctl -u secretspace-sync` | every request: address, method, path (with user names), status; the page's requests; errors | the journal's own settings |
 | the journal, `journalctl -u secretspace-admin-helper` | what the admin page asked the root helper: admin, address, action | the journal's own settings |
@@ -1120,7 +1164,7 @@ log ...`.) The settings are `SECRETSPACE_LOG_ADDRESSES` and
   in the table. The limits on trying and the admin page's logins still use the
   real address, in memory only.
 - **Days:** audit log lines older than this are removed when the server starts
-  and then once a day, from `audit.log`, `logins.log`, their `.1` files and the
+  and then once a day, from `audit.log`, `logins.log`, `attempts.log`, their `.1` files and the
   logs of deleted vaults. 0, the default, removes nothing. The most is 3650.
 
 Changing either restarts the server. **Older lines are not rewritten:** an
