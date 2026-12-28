@@ -82,7 +82,7 @@ parts of SecretSpace have their own repositories:
 | [SecretSpace-Server-Windows](https://github.com/usermaneGermane/SecretSpace-Server-Windows) | the same server for Windows, with an installer |
 | **SecretSpace-Server-Linux** (this one) | the server for Linux |
 
-## New in 5.4.0: findings of a security review
+## New in 5.4.0: a security release
 
 - **A stranger can no longer keep you out of your account** with wrong
   passwords: they are counted per name *and* address. See
@@ -527,7 +527,7 @@ its own port, so no device changes), with the same certificate as the sync
 port, and only while HTTPS is on. It answers only **this machine and the
 private ranges** (10/8, 172.16/12, 192.168/16, fc00::/7, fe80::/10). A
 connection from anywhere else is closed at once, before HTTPS (5.4.0; a 403
-page up to 5.3).
+page before).
 
 ```bash
 sudo secretspace-setup admin port 443                       # or another; 0 turns the page off
