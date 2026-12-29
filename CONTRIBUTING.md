@@ -77,7 +77,7 @@ The sync server for Linux, in Python with the standard library only. You need
 Python 3.10 or newer (CI tests 3.10, 3.12 and 3.13).
 
 ```bash
-pip install -r requirements-dev.txt      # only pytest
+pip install -r requirements-dev.txt      # pytest and cryptography
 python -m pytest -q                      # the tests; they never touch the real /etc
 python3 deb/build_deb.py                 # build the secretspace-server .deb (on Debian or Ubuntu)
 ```
